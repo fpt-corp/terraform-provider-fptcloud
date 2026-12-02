@@ -1,9 +1,13 @@
 package fptcloud_mfke_storage_policy
 
 import (
+	"context"
 	"fmt"
+	"strings"
 	common "terraform-provider-fptcloud/commons"
 	data_list "terraform-provider-fptcloud/commons/data-list"
+	fptcloud_dfke "terraform-provider-fptcloud/fptcloud/dfke"
+	fptcloud_mfke "terraform-provider-fptcloud/fptcloud/mfke"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -24,6 +28,11 @@ func DataSourceMfkeStoragePolicy() *schema.Resource {
 				Required:     true,
 				ValidateFunc: validation.NoZeroValues,
 				Description:  "The vpc id of the MFKE storage policy",
+			},
+			"k8s_version": {
+				Type:        schema.TypeString,
+				Optional:    true,
+				Description: "The Kubernetes version of the cluster the storage policy is for, e.g. `1.33.5`. Clusters from version 1.33 on the OSP platform use the v2 API, which has its own storage policies. When omitted, the v1 storage policies are returned.",
 			},
 		},
 	}
@@ -56,7 +65,7 @@ func mfkeStoragePolicySchema() map[string]*schema.Schema {
 		"zone": {
 			Type:        schema.TypeString,
 			Computed:    true,
-			Description: "The zone of the storage policy",
+			Description: "The zone of the storage policy. Empty on the VMW platform, whose API does not return a zone.",
 		},
 	}
 }
@@ -83,7 +92,15 @@ func getMfkeStoragePolicies(m interface{}, extra map[string]interface{}) ([]inte
 		return nil, fmt.Errorf("[ERR] vpc id is required")
 	}
 
-	storagePolicies, err := storageService.ListMfkeStoragePolicy(vpcId)
+	platform, err := fptcloud_dfke.NewTenancyApiClient(apiClient).GetVpcPlatform(context.Background(), vpcId)
+	if err != nil {
+		return nil, fmt.Errorf("[ERR] Failed to get platform of vpc %s: %s", vpcId, err)
+	}
+
+	k8sVersion, _ := extra["k8s_version"].(string)
+	useV2 := fptcloud_mfke.RequiresV2API(platform, strings.TrimPrefix(k8sVersion, "v"))
+
+	storagePolicies, err := storageService.ListMfkeStoragePolicy(vpcId, platform, useV2)
 	if err != nil {
 		return nil, fmt.Errorf("[ERR] Failed to retrieve MFKE storage policy: %s", err)
 	}

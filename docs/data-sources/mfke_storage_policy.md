@@ -35,6 +35,7 @@ output "show_value" {
 
 ### Optional
 
+- `k8s_version` (String) The Kubernetes version of the cluster the storage policy is for, e.g. `1.33.5`. Clusters from version 1.33 on the OSP platform use the v2 API, which has its own storage policies. When omitted, the v1 storage policies are returned.
 - `filter` (Block Set) One or more key/value pairs on which to filter results (see [below for nested schema](#nestedblock--filter))
 - `sort` (Block List) One or more key/direction pairs on which to sort results (see [below for nested schema](#nestedblock--sort))
 
@@ -78,5 +79,5 @@ Read-Only:
 - `id_db` (String) The database id of the storage policy
 - `is_default` (Boolean) Whether this is the default storage policy
 - `name` (String) The name of the storage policy
-- `zone` (String) The zone of the storage policy
+- `zone` (String) The zone of the storage policy. Empty on the VMW platform, whose API does not return a zone.
 
