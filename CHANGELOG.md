@@ -1,3 +1,9 @@
+## [0.3.92] - 2026-12-02
+
+### Resource
+
+- Update: update api path mfke_storage_policy. 
+
 ## [0.3.91] - 2026-11-05
 
 ### Resource

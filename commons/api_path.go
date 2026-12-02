@@ -139,7 +139,9 @@ var ApiPath = struct {
 	ManagedFKEConfigInternalSubnetLbV2  func(vpcId string, platform string, clusterId string) string
 	ManagedFKECheckEnableServiceAccount func(vpcId string, platform string) string
 	ManagedFKECheckQuotaResource        func(vpcId string, platform string) string
-	ManagedFKEStoragePolicy             func(vpcId string) string
+	ManagedFKEStoragePolicy             func(vpcId string, platform string) string
+	ManagedFKEStoragePolicyV2           func(vpcId string, platform string) string
+	ManagedFKEStoragePolicyVMW          func(vpcId string) string
 	ManagedFKEKubeconfig                func(vpcId string, platform string, clusterId string) string
 	ManagedFKETags                      func(vpcId string, platform string, clusterId string) string
 
@@ -813,10 +815,21 @@ var ApiPath = struct {
 		)
 	},
 
-	ManagedFKEStoragePolicy: func(vpcId string) string {
+	ManagedFKEStoragePolicy: func(vpcId string, platform string) string {
 		return fmt.Sprintf(
-			"/v1/internal/vpc/%s/find_storage_policy",
-			vpcId,
+			"/v1/xplat/fke/vpc/%s/m-fke/%s/storage-policies",
+			vpcId, platform,
+		)
+	},
+	// The m-fke storage-policies endpoints only exist for OSP. VMW VPCs list
+	// their storage policies through the VMware API.
+	ManagedFKEStoragePolicyVMW: func(vpcId string) string {
+		return fmt.Sprintf("/v1/vmware/vpc/%s/storage-policies", vpcId)
+	},
+	ManagedFKEStoragePolicyV2: func(vpcId string, platform string) string {
+		return fmt.Sprintf(
+			"/v1/xplat/fke/vpc/%s/m-fke/%s/v2/storage-policies",
+			vpcId, platform,
 		)
 	},
 

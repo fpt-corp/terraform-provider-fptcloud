@@ -207,6 +207,11 @@ var v2Platforms = map[string]bool{
 	"osp": true,
 }
 
+// RequiresV2API is requiresV2API for use by other packages.
+func RequiresV2API(platform string, k8sVersion string) bool {
+	return requiresV2API(platform, k8sVersion)
+}
+
 // requiresV2API reports whether calls for this platform/k8s_version
 // combination must target the v2 API family rather than the legacy v1 one.
 func requiresV2API(platform string, k8sVersion string) bool {
