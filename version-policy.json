@@ -1,0 +1,4 @@
+{
+  "min_version": "0.3.78",
+  "message": "Before 0.3.78, changing size_gb of an EXTERNAL fptcloud_storage on an OSP VPC goes through a blocking API that can time out at the gateway and report \"UnknownError: System error, please try again !\" although the disk was resized."
+}

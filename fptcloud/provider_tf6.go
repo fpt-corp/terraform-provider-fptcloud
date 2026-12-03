@@ -145,11 +145,11 @@ func (x *xplatProvider) Configure(ctx context.Context, request provider.Configur
 		return
 	}
 
-	userAgent := &common.Component{
+	client.SetUserAgent(&common.Component{Name: "Terraform", Version: request.TerraformVersion})
+	client.SetUserAgent(&common.Component{
 		Name:    "terraform-provider-fptcloud",
-		Version: ProviderVersion,
-	}
-	client.SetUserAgent(userAgent)
+		Version: x.version,
+	})
 
 	response.DataSourceData = client
 	response.ResourceData = client
