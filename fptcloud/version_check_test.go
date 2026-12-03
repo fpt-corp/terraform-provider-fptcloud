@@ -66,6 +66,29 @@ func TestCheckLatestVersion_DevBuildDoesNotCallOut(t *testing.T) {
 	}
 }
 
+func TestCheckLatestVersion_CheckpointDisable(t *testing.T) {
+	cases := map[string]bool{
+		"":      true,
+		"false": true,
+		"0":     true,
+		"true":  false,
+		"1":     false,
+		"yes":   false,
+	}
+	for value, wantCheck := range cases {
+		t.Run("CHECKPOINT_DISABLE="+value, func(t *testing.T) {
+			calls := serveRegistry(t, http.StatusOK, registryLatest0392)
+			t.Setenv("CHECKPOINT_DISABLE", value)
+
+			diags := checkLatestVersion(context.Background(), "0.3.77")
+
+			if gotCheck := atomic.LoadInt32(calls) == 1 && len(diags) == 1; gotCheck != wantCheck {
+				t.Errorf("want check=%v, got %d registry call(s) and %d diagnostic(s)", wantCheck, atomic.LoadInt32(calls), len(diags))
+			}
+		})
+	}
+}
+
 func TestCheckLatestVersion_SilentWhenRegistryUnusable(t *testing.T) {
 	cases := map[string]struct {
 		status int
