@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/hashicorp/go-version"
@@ -27,7 +29,7 @@ type registryProvider struct {
 // checkLatestVersion warns when a newer release is on the registry; it never fails the run.
 func checkLatestVersion(ctx context.Context, current string) diag.Diagnostics {
 	currentVersion, err := version.NewVersion(current)
-	if err != nil {
+	if err != nil || versionCheckDisabled() {
 		return nil
 	}
 
@@ -49,6 +51,16 @@ func checkLatestVersion(ctx context.Context, current string) diag.Diagnostics {
 		Detail: fmt.Sprintf("Release notes: %s\n\nSet `version = \">= %s\"` for fptcloud in required_providers, then run `terraform init -upgrade`.",
 			fmt.Sprintf(releaseNotesURL, latestVersion), latestVersion),
 	}}
+}
+
+// versionCheckDisabled follows HashiCorp's CHECKPOINT_DISABLE, except that "false" and "0" keep the check on.
+func versionCheckDisabled() bool {
+	value := os.Getenv("CHECKPOINT_DISABLE")
+	if value == "" {
+		return false
+	}
+	disabled, err := strconv.ParseBool(value)
+	return err != nil || disabled
 }
 
 func fetchLatestVersion(ctx context.Context) (string, error) {
