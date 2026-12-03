@@ -240,7 +240,7 @@ func providerConfigureContext(ctx context.Context, d *schema.ResourceData, terra
 		Version: ProviderVersion,
 	})
 	// Only this half of the muxed provider checks, so the warning is shown once.
-	diags = append(diags, checkMinVersion(ctx, ProviderVersion)...)
+	diags = append(diags, checkLatestVersion(ctx, ProviderVersion)...)
 
 	log.Printf("[DEBUG] Fptcloud API URL: %s\n", apiURL)
 	log.Printf("[DEBUG] Fptcloud tenant name: %s\n", tenantNameValue)

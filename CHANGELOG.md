@@ -3,7 +3,7 @@
 ### Provider
 
 - Feat: requests carry the real provider version and the Terraform CLI version in the `User-Agent` header (`terraform-provider-fptcloud/<version> Terraform/<version>`). Every release so far sent `terraform-provider-fptcloud/dev`, because the version goreleaser sets was never passed to the provider
-- Feat: when the provider is older than the `min_version` in `version-policy.json` (on `master` of this repository), plan and apply show a warning with the reason and the upgrade step. The check gives up after 3 seconds and never fails the run; local `dev` builds skip it
+- Feat: when a newer version is published on the Terraform Registry, plan and apply show a warning with the latest version, a link to its release notes and the upgrade step. The check gives up after 3 seconds and never fails the run; local `dev` builds skip it
 
 ## [0.3.92] - 2026-12-02
 
