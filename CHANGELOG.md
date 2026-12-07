@@ -1,3 +1,9 @@
+## [0.3.93] - 2026-12-07
+
+### Resource
+
+- Fix: `fptcloud_database`, `fptcloud_database_proxy` and `fptcloud_database_backup` no longer warn "`...` was changed outside of Terraform" once the configuration has the value the portal has. Before, after a change on the portal (for example `data_disk_size` resized from 600 to 1000) the warning came back on every plan even with the `.tf` updated to 1000, and said the next apply would set the old value back, which it did not. The warning is now given at plan time, only for an attribute the apply would really set back to the value Terraform last applied
+
 ## [0.3.92] - 2026-12-02
 
 ### Resource

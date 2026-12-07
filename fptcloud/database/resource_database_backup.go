@@ -769,9 +769,6 @@ func (r *resourceDatabaseBackup) Read(ctx context.Context, request resource.Read
 		}
 	}
 
-	applied, snapshotDiags := loadDriftSnapshot(ctx, request.Private)
-	response.Diagnostics.Append(snapshotDiags...)
-
 	fresh := modelFromServer(clusterId, &state, detail, jobs)
 	if !backupIsReady(int64(detail.BackupEnabled)) {
 		// While the service is changing, job/list answers with no jobs at all: keep the jobs of the state
@@ -788,8 +785,6 @@ func (r *resourceDatabaseBackup) Read(ctx context.Context, request resource.Read
 				fmt.Sprintf("The %s was deleted outside of Terraform. The next apply will create it again.", j.label))
 		}
 	}
-	addDriftWarnings(&response.Diagnostics, applied, backupSnapshot(ctx, &fresh))
-
 	response.Diagnostics.Append(setBackupModel(ctx, &response.State, fresh)...)
 }
 
@@ -985,6 +980,11 @@ func (r *resourceDatabaseBackup) ModifyPlan(ctx context.Context, request resourc
 	if response.Diagnostics.HasError() {
 		return
 	}
+
+	// Warn about a value changed on the portal that the plan sets back.
+	applied, snapshotDiags := loadDriftSnapshot(ctx, request.Private)
+	response.Diagnostics.Append(snapshotDiags...)
+	addDriftWarnings(&response.Diagnostics, applied, backupSnapshot(ctx, &state), backupSnapshot(ctx, &plan))
 
 	for _, c := range []struct {
 		name        string

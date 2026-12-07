@@ -30,8 +30,8 @@ báo `error_code 160009`.
 - Khi `retention_type` là `day`, Terraform không đổi được job; provider báo lỗi và hướng dẫn xử lý trên portal,
   không tự đổi retention type.
 - Một job đang chạy (`is_run_now`) hoặc chưa `ready` thì không sửa/xoá được; apply báo lỗi để chạy lại sau.
-- Nếu ai đó đổi capacity hoặc lịch trên portal, `terraform plan` hiện diff và cảnh báo
-  "`...` was changed outside of Terraform"; job bị xoá trên portal thì block tương ứng trở về trống và apply tạo lại.
+- Nếu ai đó đổi capacity hoặc lịch trên portal mà config vẫn giữ giá trị cũ, `terraform plan` hiện diff và cảnh báo
+  "`...` was changed outside of Terraform"; sửa config theo portal thì hết cảnh báo. Job bị xoá trên portal thì block tương ứng trở về trống và apply tạo lại.
 
 `full_job` và `diff_job` là **block** (`full_job { ... }`), không phải attribute (`full_job = { ... }`), vì provider
 chạy trên protocol 5. Trong biểu thức, dùng `fptcloud_database_backup.db.full_job[0].job_id`.

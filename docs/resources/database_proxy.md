@@ -23,8 +23,8 @@ already used in the cluster, and that `node_cpu`/`node_ram` match a flavor of th
 - **Create**: waits for `running` **and** an `end_point` (the portal reports `running` before the nodes exist). A proxy usually takes about 5 minutes, about 9 minutes with HA.
   The provider syncs the VMs of the VPC while waiting. The proxy is written to the state as soon as the portal accepts it, so a later error or timeout does not lose it.
 - **Delete**: waits until the proxy is idle before deleting it, because the portal ignores a delete sent while the proxy is busy. A `stopped` or `failed` proxy can also be deleted. If the portal accepts the delete and then moves the proxy to `failed`, the provider sends the delete again (up to 3 times) before reporting an error.
-- **Drift**: whenever a Read finds that `node_cpu`, `node_ram` or `flavor` on the portal differs from the value Terraform applied, it reports a warning for each attribute;
-  the next apply sets the value from the `.tf` again.
+- **Drift**: when a plan finds that `node_cpu`, `node_ram` or `flavor` on the portal differs from the value Terraform applied and the `.tf` still has the applied value,
+  it reports a warning for each attribute: the next apply sets that value again. Once the `.tf` has the portal's value, there is no warning.
 - **Import**: `terraform import fptcloud_database_proxy.db <lb_cluster_id>`; `vpc_id` is taken from the parent cluster.
 
 ## Schema

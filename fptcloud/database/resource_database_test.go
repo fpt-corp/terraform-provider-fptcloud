@@ -263,7 +263,7 @@ func TestDriftSnapshotRoundTripAndWarnings(t *testing.T) {
 	require.False(t, diags.HasError())
 	assert.Nil(t, loaded)
 	var none diag.Diagnostics
-	addDriftWarnings(&none, loaded, databaseSnapshot(&databaseResourceModel{}))
+	addDriftWarnings(&none, loaded, databaseSnapshot(&databaseResourceModel{}), databaseSnapshot(&databaseResourceModel{}))
 	assert.Empty(t, none)
 
 	applied := testDatabaseModel()
@@ -272,21 +272,44 @@ func TestDriftSnapshotRoundTripAndWarnings(t *testing.T) {
 
 	// Same values: no warning.
 	var same diag.Diagnostics
-	addDriftWarnings(&same, loaded, databaseSnapshot(&applied))
+	addDriftWarnings(&same, loaded, databaseSnapshot(&applied), databaseSnapshot(&applied))
 	assert.Empty(t, same)
 
-	// Portal changed two attributes: one warning each, in a stable order.
+	// Portal changed two attributes and the configuration still has the applied values:
+	// one warning each, in a stable order.
 	onPortal := testDatabaseModel()
 	onPortal.DataDiskSize = types.Int64Value(30)
 	onPortal.NodeCpu = types.Int64Value(8)
 	var warnings diag.Diagnostics
-	addDriftWarnings(&warnings, loaded, databaseSnapshot(&onPortal))
+	addDriftWarnings(&warnings, loaded, databaseSnapshot(&onPortal), databaseSnapshot(&applied))
 	require.Len(t, warnings, 2)
 	assert.Equal(t, diag.SeverityWarning, warnings[0].Severity())
 	assert.Equal(t,
 		"`data_disk_size` was changed outside of Terraform (applied: 10, on the portal now: 30). The next apply will set it back to 10.",
 		warnings[0].Detail())
 	assert.Contains(t, warnings[1].Detail(), "`node_cpu` was changed outside of Terraform (applied: 2, on the portal now: 8)")
+
+	// The configuration was updated to the portal's values: nothing is set back, so no warning,
+	// although the applied values in the private state are still the old ones.
+	var aligned diag.Diagnostics
+	addDriftWarnings(&aligned, loaded, databaseSnapshot(&onPortal), databaseSnapshot(&onPortal))
+	assert.Empty(t, aligned)
+
+	// The configuration asks for a third value: the plan shows that change, it is not a set-back.
+	third := testDatabaseModel()
+	third.DataDiskSize = types.Int64Value(50)
+	third.NodeCpu = types.Int64Value(8)
+	var other diag.Diagnostics
+	addDriftWarnings(&other, loaded, databaseSnapshot(&onPortal), databaseSnapshot(&third))
+	assert.Empty(t, other)
+
+	// Only the attribute the plan sets back is reported.
+	partly := testDatabaseModel()
+	partly.NodeCpu = types.Int64Value(8)
+	var one diag.Diagnostics
+	addDriftWarnings(&one, loaded, databaseSnapshot(&onPortal), databaseSnapshot(&partly))
+	require.Len(t, one, 1)
+	assert.Contains(t, one[0].Detail(), "`data_disk_size` was changed outside of Terraform")
 }
 
 // clusterSequence answers the cluster detail with the given statuses in turn (the last one repeats).

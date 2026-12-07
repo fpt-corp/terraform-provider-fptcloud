@@ -599,9 +599,14 @@ func TestBackupSnapshotAndMerge(t *testing.T) {
 	now := standardPlan()
 	now.FullJob = types.ObjectValueMust(backupJobObjectTypes(), jobAttrs("daily-full", 7, []int64{4}, 30, []int64{1, 2, 3, 4, 5, 6, 7}))
 	var diags resource.ReadResponse
-	addDriftWarnings(&diags.Diagnostics, snap, backupSnapshot(context.Background(), &now))
+	addDriftWarnings(&diags.Diagnostics, snap, backupSnapshot(context.Background(), &now), snap)
 	require.Len(t, diags.Diagnostics.Warnings(), 1)
 	assert.Contains(t, diags.Diagnostics.Warnings()[0].Detail(), "`full_job.hours` was changed outside of Terraform (applied: 1, on the portal now: 4)")
+
+	// The configuration was updated to what the portal has: no warning.
+	var aligned resource.ReadResponse
+	addDriftWarnings(&aligned.Diagnostics, snap, backupSnapshot(context.Background(), &now), backupSnapshot(context.Background(), &now))
+	assert.Empty(t, aligned.Diagnostics.Warnings())
 }
 
 func TestBackupValidateConfig(t *testing.T) {
