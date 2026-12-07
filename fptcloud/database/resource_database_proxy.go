@@ -349,9 +349,6 @@ func (r *resourceDatabaseProxy) Read(ctx context.Context, request resource.ReadR
 	if response.Diagnostics.HasError() {
 		return
 	}
-	applied, snapshotDiags := loadDriftSnapshot(ctx, request.Private)
-	response.Diagnostics.Append(snapshotDiags...)
-
 	detail, err := r.api.getProxy(state.Id.ValueString())
 	if errors.Is(err, errProxyNotFound) {
 		tflog.Info(ctx, "The proxy "+state.Id.ValueString()+" is gone from the portal, removing it from the state")
@@ -367,7 +364,6 @@ func (r *resourceDatabaseProxy) Read(ctx context.Context, request resource.ReadR
 	state.setFromDetail(detail)
 	r.fillFlavorId(ctx, &state, previousFlavorId, previousFlavor)
 
-	addDriftWarnings(&response.Diagnostics, applied, proxySnapshot(&state))
 	response.Diagnostics.Append(response.State.Set(ctx, &state)...)
 }
 
@@ -564,6 +560,11 @@ func (r *resourceDatabaseProxy) ModifyPlan(ctx context.Context, request resource
 	if response.Diagnostics.HasError() {
 		return
 	}
+
+	// Warn about a value changed on the portal that the plan sets back.
+	applied, snapshotDiags := loadDriftSnapshot(ctx, request.Private)
+	response.Diagnostics.Append(snapshotDiags...)
+	addDriftWarnings(&response.Diagnostics, applied, proxySnapshot(&state), proxySnapshot(&plan))
 
 	// The state holds what the portal returned on the last Read, so the message gives the value to put in the configuration.
 	for _, c := range []immutableCheck{

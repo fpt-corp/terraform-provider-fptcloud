@@ -687,8 +687,11 @@ func TestProxyDriftWarnings(t *testing.T) {
 	onPortal := proxyState()
 	onPortal.NodeCpu, onPortal.NodeRam, onPortal.Flavor = types.Int64Value(4), types.Int64Value(8), types.StringValue("4C8G")
 
+	configured := proxyState()
+	configured.NodeCpu, configured.NodeRam, configured.Flavor = types.Int64Value(2), types.Int64Value(4), types.StringValue("2C4G")
+
 	var warnings diag.Diagnostics
-	addDriftWarnings(&warnings, applied, proxySnapshot(&onPortal))
+	addDriftWarnings(&warnings, applied, proxySnapshot(&onPortal), proxySnapshot(&configured))
 	require.Len(t, warnings, 3, "one warning per attribute")
 	text := ""
 	for _, w := range warnings {
@@ -699,8 +702,13 @@ func TestProxyDriftWarnings(t *testing.T) {
 
 	var none diag.Diagnostics
 	same := proxyState()
-	addDriftWarnings(&none, applied, proxySnapshot(&same))
+	addDriftWarnings(&none, applied, proxySnapshot(&same), proxySnapshot(&same))
 	assert.Empty(t, none)
+
+	// The configuration was updated to what the portal has: no warning.
+	var aligned diag.Diagnostics
+	addDriftWarnings(&aligned, applied, proxySnapshot(&onPortal), proxySnapshot(&onPortal))
+	assert.Empty(t, aligned)
 }
 
 func TestProxyDelete(t *testing.T) {

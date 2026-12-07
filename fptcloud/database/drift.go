@@ -11,7 +11,8 @@ import (
 )
 
 // driftSnapshotKey is the private state key that holds the values Terraform
-// last applied. Read compares them with what the portal returns now.
+// last applied. ModifyPlan compares them with what the portal returns now and
+// with what the configuration asks for.
 const driftSnapshotKey = "applied_snapshot"
 
 // driftSnapshot maps an attribute name to the value as text.
@@ -51,6 +52,9 @@ func isNilPrivate(private privateState) bool {
 // loadDriftSnapshot returns the applied values, or nil when none were saved
 // (a resource created before drift detection existed).
 func loadDriftSnapshot(ctx context.Context, private privateState) (driftSnapshot, diag.Diagnostics) {
+	if isNilPrivate(private) {
+		return nil, nil
+	}
 	raw, diags := private.GetKey(ctx, driftSnapshotKey)
 	if diags.HasError() || len(raw) == 0 {
 		return nil, diags
@@ -63,9 +67,14 @@ func loadDriftSnapshot(ctx context.Context, private privateState) (driftSnapshot
 	return snapshot, diags
 }
 
-// addDriftWarnings adds one warning per attribute whose value on the portal
-// differs from the applied value. Attributes missing from either side are skipped.
-func addDriftWarnings(diags *diag.Diagnostics, applied, current driftSnapshot) {
+// addDriftWarnings adds one warning per attribute that was changed on the portal
+// and that the next apply will set back: its value on the portal (current)
+// differs from the applied value, and the planned value is the applied value
+// again. When the configuration was updated to the portal's value there is no
+// warning, even though the applied value in the private state is still the old
+// one: nothing is applied then, so it is not rewritten. Attributes missing from
+// any side are skipped.
+func addDriftWarnings(diags *diag.Diagnostics, applied, current, planned driftSnapshot) {
 	names := make([]string, 0, len(applied))
 	for name := range applied {
 		names = append(names, name)
@@ -75,6 +84,9 @@ func addDriftWarnings(diags *diag.Diagnostics, applied, current driftSnapshot) {
 	for _, name := range names {
 		now, ok := current[name]
 		if !ok || now == applied[name] {
+			continue
+		}
+		if next, ok := planned[name]; !ok || next != applied[name] {
 			continue
 		}
 		diags.AddWarning(

@@ -147,8 +147,8 @@ thì cũng được giữ nguyên.
 ### Cảnh báo khi có thay đổi ngoài Terraform
 
 Sau mỗi lần create/update, provider ghi lại giá trị đã áp dụng của `node_cpu`, `node_ram`,
-`data_disk_size` và `storage_profile`. Mỗi lần đọc lại, nếu portal đang có giá trị khác,
-`terraform plan`/`apply` hiện một cảnh báo cho từng trường:
+`data_disk_size` và `storage_profile`. Khi `terraform plan`/`apply` thấy portal đang có giá trị khác
+**và** config vẫn giữ giá trị đã áp dụng (tức apply sẽ đưa về giá trị cũ), nó hiện một cảnh báo cho từng trường:
 
 ```text
 Warning: data_disk_size was changed outside of Terraform
@@ -157,7 +157,8 @@ Warning: data_disk_size was changed outside of Terraform
 The next apply will set it back to 10.
 ```
 
-Cảnh báo này chỉ là thông tin. Cluster đã tạo trước khi có tính năng này chưa có giá trị đã
+Cảnh báo này chỉ là thông tin. Nếu bạn đã sửa config theo giá trị trên portal (ví dụ đổi
+`data_disk_size` thành 30 sau khi resize trên portal), plan không có thay đổi và không còn cảnh báo. Cluster đã tạo trước khi có tính năng này chưa có giá trị đã
 áp dụng, nên chưa có cảnh báo cho tới lần apply kế tiếp.
 
 Đổi `admin_password`, `maintenance_email`, `day_of_week_maintenance` hoặc `time_maintenance` trong config

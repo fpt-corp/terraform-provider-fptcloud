@@ -270,9 +270,6 @@ func (r *resourceDatabase) Read(ctx context.Context, request resource.ReadReques
 	originalAdminPassword := state.AdminPassword
 	tflog.Info(ctx, "Original FlavorId: "+originalFlavorId.ValueString())
 
-	applied, snapshotDiags := loadDriftSnapshot(ctx, request.Private)
-	response.Diagnostics.Append(snapshotDiags...)
-
 	var timeStart = time.Now()
 	var timeout = 10 * time.Minute
 	var err2 = errors.New("init error (read)")
@@ -305,10 +302,6 @@ func (r *resourceDatabase) Read(ctx context.Context, request resource.ReadReques
 
 			state.AdminPassword = originalAdminPassword
 		}
-	}
-
-	if err2 == nil {
-		addDriftWarnings(&response.Diagnostics, applied, databaseSnapshot(&state))
 	}
 
 	tflog.Debug(ctx, fmt.Sprintf("READING: number of node is %d (%d master, %d worker)", state.NumberOfNode, state.MasterCount, state.WorkerCount))
@@ -1254,6 +1247,11 @@ func (r *resourceDatabase) ModifyPlan(ctx context.Context, request resource.Modi
 		return
 	}
 
+	// The state holds what the portal returned on the refresh: warn about a value changed there that the plan sets back.
+	applied, snapshotDiags := loadDriftSnapshot(ctx, request.Private)
+	response.Diagnostics.Append(snapshotDiags...)
+	addDriftWarnings(&response.Diagnostics, applied, databaseSnapshot(&state), databaseSnapshot(&plan))
+
 	// Nothing here can be changed after creation. The state holds what the portal returned on the last
 	// Read, so the message tells the user which value to put in the configuration.
 	for _, c := range immutableChecks(&plan, &state) {
@@ -1322,7 +1320,7 @@ func keepIfSameText(current types.String, fromServer string) types.String {
 	return types.StringValue(fromServer)
 }
 
-// databaseSnapshot is the set of in-place values compared against the portal on every Read.
+// databaseSnapshot is the set of in-place values compared against the portal on every plan.
 // Attributes that cannot be changed after creation are not tracked here: ModifyPlan fails the plan for them.
 func databaseSnapshot(m *databaseResourceModel) driftSnapshot {
 	return driftSnapshot{
