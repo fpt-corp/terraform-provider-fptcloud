@@ -229,7 +229,7 @@ func resourceInstanceCreate(ctx context.Context, d *schema.ResourceData, m inter
 
 	// Waiting for status active
 	createStateConf := &retry.StateChangeConf{
-		Pending: []string{"CREATING"},
+		Pending: []string{"CREATING", "UNRESOLVED"},
 		Target:  []string{"POWERED_ON", "POWERED_OFF"},
 		Refresh: func() (interface{}, string, error) {
 			findModel := FindInstanceDTO{
