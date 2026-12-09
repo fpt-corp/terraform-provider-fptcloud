@@ -1,3 +1,9 @@
+## [0.3.94] - 2026-12-09
+
+### Resource
+
+- Improve: `fptcloud_instance`,  add pending UNRESOLVED when creating
+
 ## [0.3.93] - 2026-12-07
 
 ### Resource
