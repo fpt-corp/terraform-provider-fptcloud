@@ -45,7 +45,7 @@ var (
 
 // Provider fptcloud provider
 func Provider() *schema.Provider {
-	return &schema.Provider{
+	p := &schema.Provider{
 		Schema: map[string]*schema.Schema{
 			"token": {
 				Type:        schema.TypeString,
@@ -188,12 +188,15 @@ func Provider() *schema.Provider {
 			"fptcloud_backup_native_vm_restore_points_purge":     fptcloud_backup_native.ResourceVmRestorePointsPurge(),
 			"fptcloud_backup_native_volume_restore_points_purge": fptcloud_backup_native.ResourceVolumeRestorePointsPurge(),
 		},
-		ConfigureContextFunc: providerConfigureContext,
 	}
+	p.ConfigureContextFunc = func(ctx context.Context, d *schema.ResourceData) (interface{}, diag.Diagnostics) {
+		return providerConfigureContext(ctx, d, p.TerraformVersion)
+	}
+	return p
 }
 
 // Provider configuration
-func providerConfigureContext(_ context.Context, d *schema.ResourceData) (interface{}, diag.Diagnostics) {
+func providerConfigureContext(ctx context.Context, d *schema.ResourceData, terraformVersion string) (interface{}, diag.Diagnostics) {
 	var diags diag.Diagnostics
 	var regionValue, tokenValue, tenantNameValue, apiURL string
 	var timeoutValue int
@@ -231,11 +234,13 @@ func providerConfigureContext(_ context.Context, d *schema.ResourceData) (interf
 		return nil, diag.FromErr(err)
 	}
 
-	userAgent := &common.Component{
+	client.SetUserAgent(&common.Component{Name: "Terraform", Version: terraformVersion})
+	client.SetUserAgent(&common.Component{
 		Name:    "terraform-provider-fptcloud",
 		Version: ProviderVersion,
-	}
-	client.SetUserAgent(userAgent)
+	})
+	// Only this half of the muxed provider checks, so the warning is shown once.
+	diags = append(diags, checkLatestVersion(ctx, ProviderVersion)...)
 
 	log.Printf("[DEBUG] Fptcloud API URL: %s\n", apiURL)
 	log.Printf("[DEBUG] Fptcloud tenant name: %s\n", tenantNameValue)

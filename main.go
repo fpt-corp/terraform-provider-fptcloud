@@ -14,6 +14,9 @@ import (
 
 //go:generate go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs generate -provider-name terraform-provider-fptcloud
 
+// version is set by goreleaser (-X main.version) to the release tag without the "v".
+var version = "dev"
+
 func main() {
 	ctx := context.Background()
 	var debugMode bool = true
@@ -26,8 +29,9 @@ func main() {
 	)
 	flag.Parse()
 
+	fptcloud.ProviderVersion = version
 	providers := []func() tfprotov5.ProviderServer{
-		providerserver.NewProtocol5(fptcloud.NewXplatProvider("dev")()),
+		providerserver.NewProtocol5(fptcloud.NewXplatProvider(version)()),
 		fptcloud.Provider().GRPCProvider,
 	}
 

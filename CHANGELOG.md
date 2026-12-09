@@ -1,3 +1,10 @@
+## [0.3.95] - 2026-12-09
+
+### Provider
+
+- Feat: requests carry the real provider version and the Terraform CLI version in the `User-Agent` header (`terraform-provider-fptcloud/<version> Terraform/<version>`). Every release so far sent `terraform-provider-fptcloud/dev`, because the version goreleaser sets was never passed to the provider
+- Feat: when a newer version is published on the Terraform Registry, plan and apply show a warning with the latest version, a link to its release notes and the upgrade step. The check gives up after 3 seconds and never fails the run; local `dev` builds skip it. It is on by default; set `CHECKPOINT_DISABLE=true` (or `1`) to turn it off, as for Terraform's own version check
+
 ## [0.3.94] - 2026-12-09
 
 ### Resource
