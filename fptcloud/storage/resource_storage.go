@@ -213,6 +213,11 @@ func resourceStorageCreate(ctx context.Context, d *schema.ResourceData, m interf
 		return diag.Errorf("[ERR] Failed to create storage")
 	}
 
+	attachWatch := newCreateAttachWatch(storageId, wantInstance, func() error {
+		_, err := storageService.UpdateAttachedInstance(storageModel.VpcId, storageId, &wantInstance)
+		return err
+	})
+
 	//Waiting for status active
 	createStateConf := &retry.StateChangeConf{
 		Pending: []string{"DISABLE", "PENDING", "DISABLED", "CREATING", "ATTACHING"},
@@ -226,15 +231,19 @@ func resourceStorageCreate(ctx context.Context, d *schema.ResourceData, m interf
 			if err != nil {
 				return 0, "", common.DecodeError(err)
 			}
-			return resp, createWaitState(resp, wantInstance), nil
+			return resp, attachWatch.state(resp), nil
 		},
 		Timeout:        time.Duration(apiClient.Timeout) * time.Minute,
-		Delay:          3 * time.Second,
-		MinTimeout:     3 * time.Second,
+		Delay:          createWaitDelay,
+		MinTimeout:     createWaitMinTimeout,
+		PollInterval:   createWaitPollInterval,
 		NotFoundChecks: 120,
 	}
 	_, err = createStateConf.WaitForStateContext(ctx)
 	if err != nil {
+		if detail := attachWatch.failureDetail(); detail != "" {
+			return diag.Errorf("[Error] Waiting for storage (%s) to be created: %s: %s", d.Id(), detail, err)
+		}
 		return diag.Errorf("[Error] Waiting for storage (%s) to be created: %s", d.Id(), err)
 	}
 
