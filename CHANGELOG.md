@@ -1,3 +1,9 @@
+## [0.3.96] - 2026-12-10
+
+### Resource
+
+- Improve: `fptcloud_storage` with `type = "EXTERNAL"`, improve attaching the storage to the instance set in `instance_id` on create
+
 ## [0.3.95] - 2026-12-09
 
 ### Provider

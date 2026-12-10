@@ -39,5 +39,13 @@ jobs:
           args: --timeout=3m
       - name: go vet
         run: go vet ./...
+      # The terraform-plugin-sdk tests that run Terraform need it on PATH: the SDK
+      # can download it, but the release signing key in its hc-install has expired.
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: '1.10.5'
+          # The wrapper script breaks terraform-exec, which the SDK tests drive Terraform with.
+          terraform_wrapper: false
       - name: Run acceptance tests
         run: make testacc
