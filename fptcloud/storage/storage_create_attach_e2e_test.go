@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -15,6 +17,19 @@ import (
 
 // These run terraform apply, plan and destroy against FakeAttachBackend, so
 // they need the terraform binary but no credentials.
+
+// requireTerraform skips the test when no terraform binary is available. The
+// SDK would download one, but the release signing key in its hc-install has
+// expired, so the download always fails.
+func requireTerraform(t *testing.T) {
+	t.Helper()
+	if os.Getenv("TF_ACC_TERRAFORM_PATH") != "" {
+		return
+	}
+	if _, err := exec.LookPath("terraform"); err != nil {
+		t.Skip("terraform is not on PATH: install it or set TF_ACC_TERRAFORM_PATH to run this test")
+	}
+}
 
 func storageConfig(apiURL, instanceId string) string {
 	instanceLine := ""
@@ -41,6 +56,7 @@ resource "fptcloud_storage" "data" {
 }
 
 func runStorageE2E(t *testing.T, api *fptcloud_storage.FakeAttachBackend, instanceId string, wantAttachCalls int) {
+	requireTerraform(t)
 	server := httptest.NewServer(http.HandlerFunc(api.Handler))
 	t.Cleanup(server.Close)
 
