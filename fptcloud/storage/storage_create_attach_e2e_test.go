@@ -8,9 +8,8 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
-	"terraform-provider-fptcloud/fptcloud"
+	test_helper "terraform-provider-fptcloud/commons/test-helper"
 	fptcloud_storage "terraform-provider-fptcloud/fptcloud/storage"
 )
 
@@ -46,9 +45,7 @@ func runStorageE2E(t *testing.T, api *fptcloud_storage.FakeAttachBackend, instan
 	t.Cleanup(server.Close)
 
 	resource.UnitTest(t, resource.TestCase{
-		ProviderFactories: map[string]func() (*schema.Provider, error){
-			"fptcloud": func() (*schema.Provider, error) { return fptcloud.Provider(), nil },
-		},
+		ProviderFactories: test_helper.TestProviderFactories,
 		Steps: []resource.TestStep{{
 			Config: storageConfig(server.URL, instanceId),
 			Check: resource.ComposeTestCheckFunc(
