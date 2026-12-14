@@ -16,6 +16,7 @@ With this provider you can manage, among others:
 * **Storage** – storage disks (block storage) and their storage policies.
 * **Networking** – subnets, security groups and rules, and floating IPs.
 * **Tagging** – tags that you attach to resources to organize and track them.
+* **Managed Kubernetes Engine** – managed Kubernetes clusters (M-FKE).
 
 New to the provider? Start with the [Getting Started](guides/getting-started) guide, which takes
 you from an empty folder to a running instance in a few minutes. For the concepts behind each

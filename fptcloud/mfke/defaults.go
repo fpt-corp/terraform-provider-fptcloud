@@ -59,9 +59,8 @@ func SetDefaults(state *managedKubernetesEngine) {
 	if state.K8SMaxPod.IsNull() || state.K8SMaxPod.IsUnknown() || state.K8SMaxPod.ValueInt64() == 0 {
 		state.K8SMaxPod = types.Int64Value(110)
 	}
-	if state.K8SVersion.IsNull() || state.K8SVersion.IsUnknown() || state.K8SVersion.ValueString() == "" {
-		state.K8SVersion = types.StringValue("1.31.4")
-	}
+	// k8s_version has no fixed default: Create takes the region's default
+	// version from the API (checkCreateK8sVersion).
 	if !state.ClusterEndpointAccess.IsNull() && !state.ClusterEndpointAccess.IsUnknown() {
 		attrs := state.ClusterEndpointAccess.Attributes()
 
