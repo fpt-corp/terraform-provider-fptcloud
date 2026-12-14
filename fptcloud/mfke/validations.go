@@ -371,10 +371,6 @@ func validateClusterEndpointAccess(accessType string) *diag2.ErrorDiagnostic {
 }
 
 func ValidateCreate(state *managedKubernetesEngine, response *resource.CreateResponse) bool {
-	if diags := validateCreateNames(state.ClusterName.ValueString(), state.Pools); diags.HasError() {
-		response.Diagnostics.Append(diags...)
-		return false
-	}
 	// k8s_version is checked against the region's version list in Create
 	// (checkCreateK8sVersion), since that needs an API call.
 	// Validate purpose
@@ -683,11 +679,6 @@ func ValidateUpdate(state, plan *managedKubernetesEngine, response *resource.Upd
 
 	if diag := validatePoolNamesUnique(plan.Pools); diag != nil {
 		response.Diagnostics.Append(diag)
-		return false
-	}
-
-	if diags := validateUpdateNames(state.Id.ValueString(), state.Pools, plan.Pools); diags.HasError() {
-		response.Diagnostics.Append(diags...)
 		return false
 	}
 

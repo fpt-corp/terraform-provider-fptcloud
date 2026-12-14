@@ -320,12 +320,7 @@ func (r *resourceManagedKubernetesEngine) Delete(ctx context.Context, request re
 // is left out on create. It only calls the API when k8s_version is new or
 // changes, and leaves the check to Create/Update when vpc_id is not known yet.
 func (r *resourceManagedKubernetesEngine) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
-	if request.Plan.Raw.IsNull() {
-		return
-	}
-
-	response.Diagnostics.Append(planNameDiagnostics(ctx, request)...)
-	if response.Diagnostics.HasError() || r.mfkeClient == nil || r.tenancyClient == nil {
+	if request.Plan.Raw.IsNull() || r.mfkeClient == nil || r.tenancyClient == nil {
 		return
 	}
 
@@ -372,33 +367,6 @@ func (r *resourceManagedKubernetesEngine) ModifyPlan(ctx context.Context, reques
 	}
 
 	response.Diagnostics.Append(r.checkUpgradeK8sVersion(vpcId.ValueString(), platform, stateVersion, planVersion.ValueString())...)
-}
-
-// planNameDiagnostics checks cluster and pool names at plan time. Values that
-// are not known yet are skipped; Create and Update check them again.
-func planNameDiagnostics(ctx context.Context, request resource.ModifyPlanRequest) diag2.Diagnostics {
-	var planPools []*managedKubernetesEnginePool
-	if d := request.Plan.GetAttribute(ctx, path.Root("pools"), &planPools); d.HasError() {
-		planPools = nil
-	}
-
-	if request.State.Raw.IsNull() {
-		var clusterName types.String
-		if d := request.Plan.GetAttribute(ctx, clusterNamePath, &clusterName); d.HasError() || clusterName.IsUnknown() {
-			return validatePoolNameLengths(0, planPools, nil)
-		}
-		return validateCreateNames(clusterName.ValueString(), planPools)
-	}
-
-	var clusterId types.String
-	var statePools []*managedKubernetesEnginePool
-	if d := request.State.GetAttribute(ctx, path.Root("id"), &clusterId); d.HasError() {
-		return nil
-	}
-	if d := request.State.GetAttribute(ctx, path.Root("pools"), &statePools); d.HasError() {
-		return nil
-	}
-	return validateUpdateNames(clusterId.ValueString(), statePools, planPools)
 }
 
 func (r *resourceManagedKubernetesEngine) ImportState(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {

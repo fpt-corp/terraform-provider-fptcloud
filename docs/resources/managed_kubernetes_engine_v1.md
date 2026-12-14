@@ -426,7 +426,7 @@ The following arguments are supported:
 ### Required Arguments
 
 * `vpc_id` - (Required) VPC ID where the cluster will be created
-* `cluster_name` - (Required) Name of the Kubernetes cluster: lowercase letters, digits and `-`, starting and ending with a letter or digit, without `--`, at most 36 characters. The cluster id is `cluster_name` followed by `-` and an 8-character id. Node names are built from the cluster id and the pool name and must fit in 63 characters, so `cluster_name` and each pool `name` together may have at most 37 characters
+* `cluster_name` - (Required) Name of the Kubernetes cluster
 * `network_id` - (Required) Subnet ID for worker nodes
 
 ### Optional Arguments
@@ -549,7 +549,7 @@ The `pools` block supports the following arguments. At least one pool is require
 #### Basic Configuration
 
 **Required:**
-* `name` - (Required) Pool name. Cannot be `"worker-new"` (reserved name). Lowercase letters, digits and `-`, starting and ending with a letter or digit, at most 15 characters; with `cluster_name` at most 37 characters together (the cluster id and pool name at most 46). On an existing cluster only new pools are checked
+* `name` - (Required) Pool name. Cannot be `"worker-new"` (reserved name)
 * `storage_profile` - (Required) Storage profile for worker nodes (e.g., `"Premium-SSD"`, `"Standard-SSD"`)
 * `worker_type` - (Required) Worker node flavor ID
 * `worker_disk_size` - (Required) Worker disk size in GB. Minimum: `40`
