@@ -144,6 +144,7 @@ var ApiPath = struct {
 	ManagedFKEStoragePolicyVMW          func(vpcId string) string
 	ManagedFKEKubeconfig                func(vpcId string, platform string, clusterId string) string
 	ManagedFKETags                      func(vpcId string, platform string, clusterId string) string
+	ManagedFKEK8sVersions               func(vpcId string, platform string) string
 
 	// Managed GPU Cluster (Bare Metal Kubernetes, m-fke/<platform>/hpc)
 	ManagedGpuClusterList                      func(vpcId string, page int, pageSize int, infraType string) string
@@ -838,6 +839,11 @@ var ApiPath = struct {
 			"/v1/xplat/fke/vpc/%s/m-fke/%s/get-kubeconfig/%s?direct=1",
 			vpcId, platform, clusterId,
 		)
+	},
+	// ManagedFKEK8sVersions lists the Kubernetes versions the region offers,
+	// with flags saying which ones can still be chosen for a new cluster.
+	ManagedFKEK8sVersions: func(vpcId string, platform string) string {
+		return fmt.Sprintf("/v1/xplat/fke/vpc/%s/m-fke/%s/get_k8s_versions", vpcId, platform)
 	},
 
 	// Managed GPU Cluster (Bare Metal Kubernetes). Same shape as the Managed FKE

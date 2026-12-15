@@ -170,31 +170,6 @@ func validatePool(pools []*managedKubernetesEnginePool) *diag2.ErrorDiagnostic {
 	return nil
 }
 
-// allowedK8sVersions lists every Kubernetes version the platform can provision.
-var allowedK8sVersions = []string{"1.34.6", "1.33.12", "1.32.5", "1.31.4", "1.30.8", "1.29.8", "1.28.13"}
-
-func validateK8sVersion(version string) *diag2.ErrorDiagnostic {
-	for _, v := range allowedK8sVersions {
-		if version == v {
-			return nil
-		}
-	}
-	d := diag2.NewErrorDiagnostic("Invalid Kubernetes version", "k8s_version must be one of: "+strings.Join(allowedK8sVersions, ", "))
-	return &d
-}
-
-func parseK8sMinorVersion(version string) (int, error) {
-	parts := strings.Split(version, ".")
-	if len(parts) < 2 {
-		return 0, fmt.Errorf("invalid version format: %s", version)
-	}
-	minor, err := strconv.Atoi(parts[1])
-	if err != nil {
-		return 0, err
-	}
-	return minor, nil
-}
-
 // v2MinK8sMajor and v2MinK8sMinor are the minimum Kubernetes version at which
 // clusters must be managed through the m-fke v2 API family (create, get,
 // delete, hibernate, ...) instead of the legacy v1 API.
@@ -231,50 +206,6 @@ func requiresV2API(platform string, k8sVersion string) bool {
 		return false
 	}
 	return major > v2MinK8sMajor || (major == v2MinK8sMajor && minor >= v2MinK8sMinor)
-}
-
-func validateK8sVersionUpdate(planVersion, stateVersion types.String) diag2.Diagnostic {
-	if planVersion.IsNull() || planVersion.IsUnknown() || planVersion.ValueString() == "" {
-		return nil
-	}
-	plan := planVersion.ValueString()
-	found := false
-	for _, v := range allowedK8sVersions {
-		if plan == v {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return diag2.NewErrorDiagnostic(
-			"Invalid k8s_version",
-			fmt.Sprintf("k8s_version must be one of: %s", strings.Join(allowedK8sVersions, ", ")),
-		)
-	}
-	if stateVersion.IsNull() || stateVersion.IsUnknown() || stateVersion.ValueString() == "" {
-		return nil
-	}
-	planMinor, err1 := parseK8sMinorVersion(plan)
-	stateMinor, err2 := parseK8sMinorVersion(stateVersion.ValueString())
-	if err1 != nil || err2 != nil {
-		return diag2.NewErrorDiagnostic(
-			"Invalid k8s_version format",
-			fmt.Sprintf("Failed to parse k8s_version: plan=%s, state=%s", plan, stateVersion.ValueString()),
-		)
-	}
-	if planMinor < stateMinor {
-		return diag2.NewErrorDiagnostic(
-			"k8s_version downgrade not allowed",
-			fmt.Sprintf("Cannot downgrade k8s_version from %s to %s", stateVersion.ValueString(), plan),
-		)
-	}
-	if planMinor > stateMinor+1 {
-		return diag2.NewErrorDiagnostic(
-			"k8s_version upgrade too large",
-			fmt.Sprintf("Can only upgrade k8s_version by one minor version at a time (from %s to %s)", stateVersion.ValueString(), plan),
-		)
-	}
-	return nil
 }
 
 // Call this from validateNetwork (or validatePool if more appropriate)
@@ -440,11 +371,8 @@ func validateClusterEndpointAccess(accessType string) *diag2.ErrorDiagnostic {
 }
 
 func ValidateCreate(state *managedKubernetesEngine, response *resource.CreateResponse) bool {
-	// Validate k8s_version
-	if diag := validateK8sVersion(state.K8SVersion.ValueString()); diag != nil {
-		response.Diagnostics.Append(diag)
-		return false
-	}
+	// k8s_version is checked against the region's version list in Create
+	// (checkCreateK8sVersion), since that needs an API call.
 	// Validate purpose
 	if diag := validatePurpose(state.Purpose.ValueString()); diag != nil {
 		response.Diagnostics.Append(diag)
@@ -696,9 +624,10 @@ func validatePoolNamesUnique(pools []*managedKubernetesEnginePool) diag2.Diagnos
 }
 
 func ValidateUpdate(state, plan *managedKubernetesEngine, response *resource.UpdateResponse) bool {
-	// Validate k8s_version and prevent downgrade
-	if diag := validateK8sVersionUpdate(plan.K8SVersion, state.K8SVersion); diag != nil {
-		response.Diagnostics.Append(diag)
+	// Prevent a k8s_version downgrade or a jump of more than one minor. The
+	// check against the region's version list runs in Update.
+	if diags := validateK8sVersionUpgradePath(state.K8SVersion.ValueString(), plan.K8SVersion.ValueString()); diags.HasError() {
+		response.Diagnostics.Append(diags...)
 		return false
 	}
 	// Deny changing purpose

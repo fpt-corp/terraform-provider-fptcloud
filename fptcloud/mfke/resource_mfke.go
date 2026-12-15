@@ -10,6 +10,7 @@ import (
 	fptcloud_subnet "terraform-provider-fptcloud/fptcloud/subnet"
 
 	diag2 "github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
@@ -23,6 +24,7 @@ var (
 	_ resource.Resource                = &resourceManagedKubernetesEngine{}
 	_ resource.ResourceWithConfigure   = &resourceManagedKubernetesEngine{}
 	_ resource.ResourceWithImportState = &resourceManagedKubernetesEngine{}
+	_ resource.ResourceWithModifyPlan  = &resourceManagedKubernetesEngine{}
 
 	forceNewPlanModifiersString = []planmodifier.String{
 		stringplanmodifier.RequiresReplace(),
@@ -83,6 +85,12 @@ func (r *resourceManagedKubernetesEngine) Create(ctx context.Context, request re
 
 	// Set all defaults in one place
 	SetDefaults(&state)
+
+	// Default or check k8s_version against the region's version list
+	response.Diagnostics.Append(r.checkCreateK8sVersion(state.VpcId.ValueString(), platform, &state.K8SVersion)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
 
 	// Validate all in one place
 	if !ValidateCreate(&state, response) {
@@ -224,6 +232,20 @@ func (r *resourceManagedKubernetesEngine) Update(ctx context.Context, request re
 		return
 	}
 
+	// Check a k8s_version change against the region's version list
+	if plan.K8SVersion.ValueString() != state.K8SVersion.ValueString() {
+		platform, err := r.tenancyClient.GetVpcPlatform(ctx, state.VpcId.ValueString())
+		if err != nil {
+			response.Diagnostics.Append(diag2.NewErrorDiagnostic(platformVpcErrorPrefix+state.VpcId.ValueString(), err.Error()))
+			return
+		}
+		response.Diagnostics.Append(r.checkUpgradeK8sVersion(state.VpcId.ValueString(), platform,
+			state.K8SVersion.ValueString(), plan.K8SVersion.ValueString())...)
+		if response.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	response.Diagnostics.Append(diags...)
 	if response.Diagnostics.HasError() {
 		return
@@ -291,6 +313,60 @@ func (r *resourceManagedKubernetesEngine) Delete(ctx context.Context, request re
 	}
 
 	tflog.Info(ctx, "Successfully deleted cluster "+cluster)
+}
+
+// ModifyPlan checks k8s_version against the region's version list at plan
+// time, and shows the region's default version in the plan when k8s_version
+// is left out on create. It only calls the API when k8s_version is new or
+// changes, and leaves the check to Create/Update when vpc_id is not known yet.
+func (r *resourceManagedKubernetesEngine) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
+	if request.Plan.Raw.IsNull() || r.mfkeClient == nil || r.tenancyClient == nil {
+		return
+	}
+
+	var planVersion, vpcId types.String
+	response.Diagnostics.Append(request.Plan.GetAttribute(ctx, k8sVersionPath, &planVersion)...)
+	response.Diagnostics.Append(request.Plan.GetAttribute(ctx, path.Root("vpc_id"), &vpcId)...)
+	if response.Diagnostics.HasError() || vpcId.IsUnknown() || vpcId.IsNull() || vpcId.ValueString() == "" {
+		return
+	}
+
+	isCreate := request.State.Raw.IsNull()
+	var stateVersion string
+	if !isCreate {
+		var sv types.String
+		response.Diagnostics.Append(request.State.GetAttribute(ctx, k8sVersionPath, &sv)...)
+		if response.Diagnostics.HasError() {
+			return
+		}
+		stateVersion = sv.ValueString()
+		if planVersion.IsUnknown() || planVersion.IsNull() || planVersion.ValueString() == stateVersion {
+			return
+		}
+	}
+
+	platform, err := r.tenancyClient.GetVpcPlatform(ctx, vpcId.ValueString())
+	if err != nil {
+		// Create/Update report this error themselves.
+		tflog.Warn(ctx, "Skipping k8s_version plan check: "+err.Error())
+		return
+	}
+
+	if isCreate {
+		version := planVersion
+		diags := r.checkCreateK8sVersion(vpcId.ValueString(), platform, &version)
+		if !planVersion.IsUnknown() || !diags.HasError() {
+			response.Diagnostics.Append(diags...)
+		}
+		// An unset k8s_version that cannot be defaulted yet is left
+		// unknown; Create tries again and reports the error.
+		if planVersion.IsUnknown() && !diags.HasError() {
+			response.Diagnostics.Append(response.Plan.SetAttribute(ctx, k8sVersionPath, version)...)
+		}
+		return
+	}
+
+	response.Diagnostics.Append(r.checkUpgradeK8sVersion(vpcId.ValueString(), platform, stateVersion, planVersion.ValueString())...)
 }
 
 func (r *resourceManagedKubernetesEngine) ImportState(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {

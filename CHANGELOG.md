@@ -1,3 +1,10 @@
+## [0.3.97] - 2026-12-14
+
+### Resource
+
+- Support K8s new version
+- Fix: `fptcloud_managed_kubernetes_engine_v1` without `k8s_version` no longer defaults to `1.31.4`, which can no longer be used for new clusters; it takes the region's default version, shown in the plan
+
 ## [0.3.96] - 2026-12-10
 
 ### Resource
