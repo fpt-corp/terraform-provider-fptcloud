@@ -237,6 +237,48 @@ resource "fptcloud_managed_kubernetes_engine_v1" "example_with_endpoint_access" 
 }
 ```
 
+### Worker Pools on Several Subnets (OSP)
+
+On OSP a cluster has a network list: the cluster `network_id` plus the subnets in
+`additional_network_ids` (the **Edit Network** dialog of the portal). A worker pool can be
+placed on any subnet of that list with its own `network_id`, for example to keep CI runner
+nodes on a subnet of their own. The nodes take their IP from that subnet and the cluster
+adds its CIDR to the node network.
+
+```hcl
+resource "fptcloud_managed_kubernetes_engine_v1" "example_multi_subnet" {
+  vpc_id                 = "your-vpc-id"
+  cluster_name           = "example-multi-subnet"
+  network_id             = data.fptcloud_subnet.nodes.subnets[0].network_id # cluster network
+  additional_network_ids = [data.fptcloud_subnet.ci.subnets[0].network_id]  # extra subnet
+
+  pools {
+    name             = "base"
+    worker_base      = true
+    storage_profile  = "Premium-SSD"
+    worker_type      = "your-worker-type"
+    worker_disk_size = 40
+    scale_min        = 3
+    scale_max        = 3
+  }
+
+  pools {
+    name             = "ci"
+    network_id       = data.fptcloud_subnet.ci.subnets[0].network_id
+    storage_profile  = "Premium-SSD"
+    worker_type      = "your-worker-type"
+    worker_disk_size = 100
+    scale_min        = 1
+    scale_max        = 4
+    taints           = [{ key = "workload", value = "ci", effect = "NoSchedule" }]
+  }
+}
+```
+
+Networks are added to the list before the worker pools are updated and removed after,
+so one apply can add a subnet and a pool on it, or remove both. A pool cannot move to
+another subnet: add a new pool on the new subnet and remove the old one.
+
 ### KV Labels and Taints Examples
 ```hcl
 pools {
@@ -475,6 +517,9 @@ resource "fptcloud_managed_kubernetes_engine_v1" "osp_cluster" {
 }
 ```
 
+#### Additional Networks (OSP)
+* `additional_network_ids` - (Optional, OSP only) Set of subnet `network_id`s registered in the cluster network list besides `network_id`, so that worker pools can be placed on them (see [Worker Pools on Several Subnets](#worker-pools-on-several-subnets-osp)). Must not contain the cluster `network_id`. Can be changed in place. When omitted, Terraform reads the list from the platform and leaves it as it is.
+
 #### Tagging
 * `tags` - (Optional) Set of tag IDs applied to the cluster. Resolve them by key with the `fptcloud_tagging` data source instead of hardcoding IDs — see [Tagging a Cluster](#tagging-a-cluster) above. The set is authoritative: applying a shorter one removes the tags left out, and an empty set (or omitting the argument) clears every tag. Tags can be changed in place without recreating the cluster.
 
@@ -559,7 +604,7 @@ The `pools` block supports the following arguments. At least one pool is require
 **Optional:**
 * `worker_base` - (Optional) Whether this is the base worker pool (required for cluster operation). Default: `false`
 * `network_name` - (Optional) Subnet name. Computed from `network_id` if not specified
-* `network_id` - (Optional) Subnet ID. Uses cluster's `network_id` if not specified
+* `network_id` - (Optional) Subnet ID. Uses cluster's `network_id` if not specified. On OSP it must be the cluster `network_id` or one of `additional_network_ids`. It cannot be changed on an existing pool
 * `container_runtime` - (Optional) Container runtime. Default: `"containerd"`
 * `is_enable_auto_repair` - (Optional) Enable automatic node repair. Default: `true`
 * `pool_tags` - (Optional) Set of tag IDs set on this worker pool alone, on top of the ones inherited from the cluster's `tags`. Inherited tags need not be listed here, though listing one is harmless. Resolve IDs with the `fptcloud_tagging` data source; see [Tagging a Cluster](#tagging-a-cluster) for an example and `tags` above for how propagation works.
@@ -619,6 +664,8 @@ The following fields are only validated when `vgpu_id` is set (indicating a GPU 
 - **Base worker pools**: Cannot have taints when `worker_base = true`
 
 ### Network Validation
+- **Worker pool network (OSP)**: Each pool's `network_id` must be the cluster `network_id` or one of `additional_network_ids`; `additional_network_ids` must not contain the cluster `network_id`
+- **Worker pool network change**: The `network_id` of an existing pool cannot be changed
 - **Network overlay**: Must be either `"Always"` or `"CrossSubnet"`
 - **Network type**: Must be either `"calico"` or `"cilium"`
 - **Purpose**: Must be either `"public"` or `"private"`

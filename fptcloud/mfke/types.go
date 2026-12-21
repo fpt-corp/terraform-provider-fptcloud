@@ -35,6 +35,7 @@ type managedKubernetesEngine struct {
 	IsRunning             types.Bool   `tfsdk:"is_running"`
 	HibernationSchedules  types.List   `tfsdk:"hibernation_schedules"`
 	Tags                  types.Set    `tfsdk:"tags"`
+	AdditionalNetworkIds  types.Set    `tfsdk:"additional_network_ids"`
 }
 
 type ClusterAutoscaler struct {
@@ -118,6 +119,22 @@ type managedKubernetesEngineJson struct {
 	ClusterAutoscaler     interface{}                        `json:"cluster_autoscaler,omitempty"`
 	TypeCreate            string                             `json:"type_create,omitempty"`
 	Tags                  []string                           `json:"tags"`
+	// NetworkNonDefaultIds registers extra subnets in the cluster network list
+	// on create (OSP only), so that worker pools can be placed on them.
+	NetworkNonDefaultIds []string `json:"network_non_default_ids,omitempty"`
+}
+
+// managedKubernetesEngineEditNetworks is the body of edit-multiple-network,
+// which replaces the cluster network list (OSP only): network_id is the
+// cluster network, network_non_default_ids the extra subnets.
+type managedKubernetesEngineEditNetworks struct {
+	NetworkID            string   `json:"network_id"`
+	NetworkNonDefaultIds []string `json:"network_non_default_ids"`
+}
+
+// additionalNetworkSpec is an entry of infrastructureConfig.additionalNetworks.
+type additionalNetworkSpec struct {
+	Id string `json:"id"`
 }
 
 // managedKubernetesEngineTagsRequest is the body of the cluster tagging
@@ -263,6 +280,7 @@ type managedKubernetesEngineDataSpec struct {
 				Id      string      `json:"id"`
 				Subnets interface{} `json:"subnets"`
 			} `json:"internalNetworksLB"`
+			AdditionalNetworks []additionalNetworkSpec `json:"additionalNetworks"`
 		} `json:"infrastructureConfig"`
 		Workers []*managedKubernetesEngineDataWorker `json:"workers"`
 	} `json:"provider"`
@@ -370,6 +388,7 @@ type managedKubernetesEngineDataWorker struct {
 	ProviderConfig struct {
 		APIVersion  string      `json:"apiVersion"`
 		Kind        string      `json:"kind"`
+		NetworkID   string      `json:"networkID"`
 		NetworkName string      `json:"networkName"`
 		ServerGroup interface{} `json:"serverGroup"`
 		UserName    string      `json:"userName"`
@@ -484,6 +503,7 @@ type managedKubernetesEngineShoot struct {
 				Networks struct {
 					Id string `json:"id"`
 				} `json:"networks"`
+				AdditionalNetworks []additionalNetworkSpec `json:"additionalNetworks"`
 			} `json:"infrastructureConfig"`
 			Workers []managedKubernetesEngineShootWorker `json:"workers"`
 		} `json:"provider"`
@@ -507,6 +527,7 @@ type managedKubernetesEngineShootWorker struct {
 	Maximum        int `json:"maximum"`
 	Minimum        int `json:"minimum"`
 	ProviderConfig struct {
+		NetworkID   string `json:"networkID"`
 		NetworkName string `json:"networkName"`
 		VGpuID      string `json:"vGpuId"`
 	} `json:"providerConfig"`

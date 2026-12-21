@@ -136,6 +136,8 @@ var ApiPath = struct {
 	ManagedFKEUpdateClusterAutoscaler   func(vpcId string, platform string, clusterId string) string
 	ManagedFKEUpdateClusterAutoscalerV2 func(vpcId string, platform string, clusterId string) string
 	ManagedFKEConfigInternalSubnetLb    func(vpcId string, platform string, clusterId string) string
+	ManagedFKEEditMultipleNetwork       func(vpcId string, platform string, clusterId string) string
+	ManagedFKEEditMultipleNetworkV2     func(vpcId string, platform string, clusterId string) string
 	ManagedFKEConfigInternalSubnetLbV2  func(vpcId string, platform string, clusterId string) string
 	ManagedFKECheckEnableServiceAccount func(vpcId string, platform string) string
 	ManagedFKECheckQuotaResource        func(vpcId string, platform string) string
@@ -789,6 +791,18 @@ var ApiPath = struct {
 		)
 	},
 
+	ManagedFKEEditMultipleNetwork: func(vpcId string, platform string, clusterId string) string {
+		return fmt.Sprintf(
+			"/v1/xplat/fke/vpc/%s/m-fke/%s/edit-multiple-network/shoots/%s",
+			vpcId, platform, clusterId,
+		)
+	},
+	ManagedFKEEditMultipleNetworkV2: func(vpcId string, platform string, clusterId string) string {
+		return fmt.Sprintf(
+			"/v1/xplat/fke/vpc/%s/m-fke/%s/v2/edit-multiple-network/shoots/%s",
+			vpcId, platform, clusterId,
+		)
+	},
 	ManagedFKEConfigInternalSubnetLb: func(vpcId string, platform string, clusterId string) string {
 		return fmt.Sprintf(
 			"/v1/xplat/fke/vpc/%s/m-fke/%s/config-internal-subnet-lb/shoots/%s",

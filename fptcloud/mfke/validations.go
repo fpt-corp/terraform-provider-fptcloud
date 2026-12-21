@@ -220,24 +220,20 @@ func validateNetwork(state *managedKubernetesEngine, platform string) *diag2.Err
 			return &d
 		}
 
-		network := state.NetworkID.ValueString()
-		for _, pool := range state.Pools {
-			if pool == nil {
-				continue
-			}
-			if pool.NetworkID.ValueString() != network {
-				d := diag2.NewErrorDiagnostic(
-					fmt.Sprintf("Worker network ID mismatch (%s and %s)", network, pool.NetworkID.ValueString()),
-					fmt.Sprintf("Network ID of worker group \"%s\" must match global one", pool.WorkerPoolID.ValueString()),
-				)
-				return &d
-			}
+		// A pool sits on the cluster network or on a network registered in the
+		// cluster network list (additional_network_ids).
+		if d := validateOspPoolNetworks(state.NetworkID.ValueString(), setToSortedStrings(state.AdditionalNetworkIds), state.Pools); d != nil {
+			return d
 		}
 
 		if state.EdgeGatewayId.ValueString() != "" {
 			d := diag2.NewErrorDiagnostic("Edge gateway specification is not supported", "Edge gateway ID must be left empty")
 			return &d
 		}
+	}
+	if strings.ToLower(platform) != "osp" && len(setToSortedStrings(state.AdditionalNetworkIds)) > 0 {
+		d := diag2.NewErrorDiagnostic("additional_network_ids is not supported", "additional_network_ids is only supported on OSP VPCs")
+		return &d
 	}
 	// else {
 	// if state.NetworkID.ValueString() != "" {
@@ -673,6 +669,11 @@ func ValidateUpdate(state, plan *managedKubernetesEngine, response *resource.Upd
 	}
 	// Deny changing container_runtime in worker pool
 	if diag := validateImmutablePoolStringField(plan.Pools, state.Pools); diag != nil {
+		response.Diagnostics.Append(diag)
+		return false
+	}
+	// Deny moving an existing worker pool to another network
+	if diag := validateImmutablePoolNetwork(plan.Pools, state.Pools); diag != nil {
 		response.Diagnostics.Append(diag)
 		return false
 	}

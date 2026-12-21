@@ -218,9 +218,10 @@ func (d *datasourceManagedKubernetesEngine) Read(ctx context.Context, request da
 }
 
 // poolNetworkIds returns the network ID of each worker pool, keyed by pool
-// name. On OSP every pool sits on the cluster network. On VMW a pool names its
-// network, which is looked up once per name; a name that is not found leaves
-// the pool's network_id empty.
+// name. On OSP a pool sits on the cluster network unless it names another
+// network of the cluster network list in providerConfig.networkID. On VMW a
+// pool names its network, which is looked up once per name; a name that is not
+// found leaves the pool's network_id empty.
 func (d *datasourceManagedKubernetesEngine) poolNetworkIds(ctx context.Context, vpcId string, platform string, shoot managedKubernetesEngineShoot) map[string]string {
 	clusterNetworkId := shoot.Spec.Provider.InfrastructureConfig.Networks.Id
 	ids := make(map[string]string, len(shoot.Spec.Provider.Workers))
@@ -228,7 +229,11 @@ func (d *datasourceManagedKubernetesEngine) poolNetworkIds(ctx context.Context, 
 
 	for _, w := range shoot.Spec.Provider.Workers {
 		networkName := w.ProviderConfig.NetworkName
-		if platform != "vmw" || networkName == "" {
+		if platform != "vmw" {
+			ids[w.Name] = ospPoolNetworkId(w.ProviderConfig.NetworkID, clusterNetworkId)
+			continue
+		}
+		if networkName == "" {
 			ids[w.Name] = clusterNetworkId
 			continue
 		}

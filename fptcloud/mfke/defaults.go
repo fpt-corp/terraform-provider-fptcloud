@@ -29,6 +29,9 @@ func SetDefaults(state *managedKubernetesEngine) {
 	if state.Tags.IsNull() || state.Tags.IsUnknown() {
 		state.Tags = types.SetValueMust(types.StringType, []attr.Value{})
 	}
+	if state.AdditionalNetworkIds.IsNull() || state.AdditionalNetworkIds.IsUnknown() {
+		state.AdditionalNetworkIds = types.SetValueMust(types.StringType, []attr.Value{})
+	}
 	if state.AutoUpgradeTimezone.IsNull() || state.AutoUpgradeTimezone.IsUnknown() {
 		state.AutoUpgradeTimezone = types.StringValue("Asia/Saigon")
 	}
@@ -287,13 +290,21 @@ func SetDefaultsUpdate(plan, state *managedKubernetesEngine) {
 			},
 		})
 	}
+	if plan.AdditionalNetworkIds.IsNull() || plan.AdditionalNetworkIds.IsUnknown() {
+		plan.AdditionalNetworkIds = state.AdditionalNetworkIds
+	}
 	// Pools: default optional fields in each pool
 	for i := range plan.Pools {
 		if plan.Pools[i].NetworkID.IsNull() || plan.Pools[i].NetworkID.IsUnknown() || plan.Pools[i].NetworkID.ValueString() == "" {
-			if i < len(state.Pools) && state.Pools[i] != nil {
-				plan.Pools[i].NetworkID = state.Pools[i].NetworkID
-			} else {
-				plan.Pools[i].NetworkID = state.NetworkID
+			// Match the pool by name, not by position: pools can sit on
+			// different networks, and a new pool must not take the network of
+			// the pool that was at its index.
+			plan.Pools[i].NetworkID = state.NetworkID
+			for _, sp := range state.Pools {
+				if sp != nil && sp.WorkerPoolID.ValueString() == plan.Pools[i].WorkerPoolID.ValueString() {
+					plan.Pools[i].NetworkID = sp.NetworkID
+					break
+				}
 			}
 		}
 		if plan.Pools[i].ContainerRuntime.IsNull() || plan.Pools[i].ContainerRuntime.IsUnknown() || plan.Pools[i].ContainerRuntime.ValueString() == "" {
