@@ -884,6 +884,10 @@ func (r *resourceManagedKubernetesEngine) Diff(ctx context.Context, from *manage
 	}
 
 	if networksAfter != nil {
+		// Let the nodes of a removed pool go before their network does.
+		if err := r.waitForReconcile(ctx, to, poolsChanged); err != nil {
+			return err
+		}
 		if err := r.editClusterNetworks(ctx, to.VpcId.ValueString(), "osp", to.Id.ValueString(), to.K8SVersion.ValueString(), to.NetworkID.ValueString(), networksAfter); err != nil {
 			return err
 		}

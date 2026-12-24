@@ -7,6 +7,7 @@
 - Fix: a pool without `network_id` takes the network of the pool with the same name, not of the pool at the same position
 - Feat: the `network_id` of an existing worker pool cannot be changed; the update fails with an explanation instead of splitting the pool across two subnets
 - Feat: on OSP a pool with `worker_base = true` must use the cluster `network_id`, and pool networks are checked before any other step of an update is sent
+- Fix: on OSP, `additional_network_ids` and worker pool changes are applied one after the other, waiting for the cluster to be reconciled in between (up to 30 minutes each time). Sent together, the nodes of a pool on a newly added subnet could stay without an InternalIP
 
 ### Data source
 

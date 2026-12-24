@@ -255,6 +255,8 @@ func updateRecorder(t *testing.T, platform string) (*resourceManagedKubernetesEn
 		case req.Method != http.MethodGet:
 			*writes = append(*writes, req.Method+" "+req.URL.Path)
 			_, _ = rw.Write([]byte(`{"error": false}`))
+		case strings.Contains(req.URL.Path, "/get-shoot-specific/"):
+			_, _ = rw.Write([]byte(`{"data": {"status": {"lastOperation": {"type": "Reconcile", "state": "Succeeded", "progress": 100}}}}`))
 		case strings.HasSuffix(req.URL.Path, "/user/tenants/enabled"):
 			_, _ = rw.Write([]byte(`{"id": "user-1"}`))
 		case strings.HasSuffix(req.URL.Path, "/vpc_user"):
@@ -324,6 +326,7 @@ func TestValidateClusterNetworksUpdate_Vmw(t *testing.T) {
 }
 
 func TestUpdateClusterNetworksBefore(t *testing.T) {
+	fastReconcileWait(t)
 	r, writes := updateRecorder(t, "osp")
 
 	after, d := r.updateClusterNetworksBefore(context.Background(), networkCluster("1.34.6", nil), networkCluster("1.34.6", nil))

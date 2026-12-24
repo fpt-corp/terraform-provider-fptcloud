@@ -206,13 +206,26 @@ func (r *resourceManagedKubernetesEngine) validateClusterNetworksUpdate(ctx cont
 }
 
 // updateClusterNetworksBefore registers the networks being added, which has to
-// happen before the worker pool update. It returns the list to send after the
+// happen before the worker pool update, and waits until the cluster has them
+// (see waitForReconcile). It returns the list to send after the
 // pool update, or nil when nothing is removed. additional_network_ids is only
 // ever non-empty on OSP: validateClusterNetworksUpdate rejects it elsewhere.
 func (r *resourceManagedKubernetesEngine) updateClusterNetworksBefore(ctx context.Context, from, to *managedKubernetesEngine) ([]string, *diag2.ErrorDiagnostic) {
 	before, after := networkListSteps(setToSortedStrings(from.AdditionalNetworkIds), setToSortedStrings(to.AdditionalNetworkIds))
 	if before != nil {
+		if d := r.waitForReconcile(ctx, from, false); d != nil {
+			return nil, d
+		}
 		if d := r.editClusterNetworks(ctx, from.VpcId.ValueString(), "osp", from.Id.ValueString(), from.K8SVersion.ValueString(), from.NetworkID.ValueString(), before); d != nil {
+			return nil, d
+		}
+		if d := r.waitForReconcile(ctx, from, true); d != nil {
+			return nil, d
+		}
+	} else if len(setToSortedStrings(to.AdditionalNetworkIds)) > 0 && r.DiffPool(ctx, from, to) {
+		// The network may have been added moments ago, by the portal or by an
+		// apply that stopped halfway.
+		if d := r.waitForReconcile(ctx, from, false); d != nil {
 			return nil, d
 		}
 	}

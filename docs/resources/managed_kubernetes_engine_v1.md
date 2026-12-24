@@ -518,7 +518,7 @@ resource "fptcloud_managed_kubernetes_engine_v1" "osp_cluster" {
 ```
 
 #### Additional Networks (OSP)
-* `additional_network_ids` - (Optional, OSP only) Set of subnet `network_id`s registered in the cluster network list besides `network_id`, so that worker pools can be placed on them (see [Worker Pools on Several Subnets](#worker-pools-on-several-subnets-osp)). Must not contain the cluster `network_id`. Can be changed in place. When omitted, Terraform reads the list from the platform and leaves it as it is.
+* `additional_network_ids` - (Optional, OSP only) Set of subnet `network_id`s registered in the cluster network list besides `network_id`, so that worker pools can be placed on them (see [Worker Pools on Several Subnets](#worker-pools-on-several-subnets-osp)). Must not contain the cluster `network_id`. Can be changed in place. When omitted, Terraform reads the list from the platform and leaves it as it is. Changing the list takes several minutes: Terraform waits for the cluster to be reconciled before and after it changes the worker pools.
 
 #### Tagging
 * `tags` - (Optional) Set of tag IDs applied to the cluster. Resolve them by key with the `fptcloud_tagging` data source instead of hardcoding IDs — see [Tagging a Cluster](#tagging-a-cluster) above. The set is authoritative: applying a shorter one removes the tags left out, and an empty set (or omitting the argument) clears every tag. Tags can be changed in place without recreating the cluster.
