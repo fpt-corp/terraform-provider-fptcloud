@@ -228,13 +228,6 @@ type portalAutoscale struct {
 	StorageScale int64
 }
 
-func intPtr(p *int64) int64 {
-	if p == nil {
-		return 0
-	}
-	return *p
-}
-
 // flavorSet normalizes a comma separated list of flavor ids, so two lists compare equal in any order.
 func flavorSet(list string) []string {
 	var out []string
@@ -500,7 +493,7 @@ type resizeTarget struct {
 // resizeTargetFor works out the resize for a plan, from what the portal has now (actual*). A size autoscale
 // already raised is kept, so a resize of another value does not lower it. When cpu and ram stay as they are on the
 // portal, the flavor of the portal stays too.
-func resizeTargetFor(plan, state *databaseResourceModel, aCpu, aRam, aDisk int64, aFlavorId, aFlavor string) resizeTarget {
+func resizeTargetFor(plan *databaseResourceModel, aCpu, aRam, aDisk int64, aFlavorId, aFlavor string) resizeTarget {
 	t := resizeTarget{
 		cpu:  effectiveSize(aCpu, plan.NodeCpu.ValueInt64(), plan.computeScaleOn()),
 		ram:  effectiveSize(aRam, plan.NodeRam.ValueInt64(), plan.computeScaleOn()),
@@ -577,7 +570,7 @@ func checkAutoscalePlan(diags *diag.Diagnostics, plan, state *databaseResourceMo
 	}
 	// The portal needs the flavor the cluster will have among the flavors it may scale to.
 	if plan.computeScaleOn() && !plan.AutoscaleFlavorList.IsUnknown() && state.ActualFlavorId.ValueString() != "" {
-		target := resizeTargetFor(plan, state, actualOr(state.ActualNodeCpu, state.NodeCpu), actualOr(state.ActualNodeRam, state.NodeRam),
+		target := resizeTargetFor(plan, actualOr(state.ActualNodeCpu, state.NodeCpu), actualOr(state.ActualNodeRam, state.NodeRam),
 			actualOr(state.ActualDataDiskSize, state.DataDiskSize), state.ActualFlavorId.ValueString(), state.ActualFlavor.ValueString())
 		if !inFlavors(plan.AutoscaleFlavorList.ValueString(), target.flavorId) {
 			diags.AddAttributeError(path.Root("autoscale_flavor_list"), "autoscale_flavor_list must include the cluster's flavor",

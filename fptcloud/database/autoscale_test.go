@@ -139,15 +139,14 @@ func TestResizeTargetFor(t *testing.T) {
 	plan := autoscaleModel()
 	plan.NodeCpu, plan.NodeRam, plan.DataDiskSize = n(2), n(4), n(100)
 	plan.FlavorId, plan.Flavor = types.StringValue("small-id"), types.StringValue("small")
-	state := plan
 
 	// Nothing changed in the configuration: autoscaled sizes are kept, no resize.
-	tg := resizeTargetFor(&plan, &state, 4, 8, 110, "big-id", "big")
+	tg := resizeTargetFor(&plan, 4, 8, 110, "big-id", "big")
 	assert.False(t, tg.changed)
 
 	// Only the disk is raised on purpose (200 > the portal's 110): cpu, ram and the flavor of the portal are kept.
 	plan.DataDiskSize = n(200)
-	tg = resizeTargetFor(&plan, &state, 4, 8, 110, "big-id", "big")
+	tg = resizeTargetFor(&plan, 4, 8, 110, "big-id", "big")
 	assert.True(t, tg.changed)
 	assert.EqualValues(t, 4, tg.cpu)
 	assert.EqualValues(t, 8, tg.ram)
@@ -159,7 +158,7 @@ func TestResizeTargetFor(t *testing.T) {
 	plan = autoscaleModel()
 	plan.NodeCpu, plan.NodeRam, plan.DataDiskSize = n(8), n(16), n(100)
 	plan.FlavorId, plan.Flavor = types.StringValue("huge-id"), types.StringValue("huge")
-	tg = resizeTargetFor(&plan, &state, 4, 8, 110, "big-id", "big")
+	tg = resizeTargetFor(&plan, 4, 8, 110, "big-id", "big")
 	assert.True(t, tg.changed)
 	assert.EqualValues(t, 8, tg.cpu)
 	assert.EqualValues(t, 110, tg.disk, "the disk autoscale raised is not lowered by a cpu/ram resize")
@@ -170,7 +169,7 @@ func TestResizeTargetFor(t *testing.T) {
 	plan.IsAutoscaling = types.BoolValue(false)
 	plan.NodeCpu, plan.NodeRam, plan.DataDiskSize = n(8), n(16), n(120)
 	plan.FlavorId = types.StringValue("huge-id")
-	tg = resizeTargetFor(&plan, &state, 4, 8, 110, "big-id", "big")
+	tg = resizeTargetFor(&plan, 4, 8, 110, "big-id", "big")
 	assert.True(t, tg.changed)
 	assert.EqualValues(t, 120, tg.disk)
 }

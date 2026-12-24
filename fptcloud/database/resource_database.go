@@ -1175,7 +1175,7 @@ func (r *resourceDatabase) updateResources(ctx context.Context, plan, state *dat
 	}
 	cluster := d.Data.Cluster
 	aFlavorName := r.actualFlavorName(state.VpcId.ValueString(), state.IsOps.ValueString(), cluster.FlavorId, state.FlavorId.ValueString(), state.Flavor.ValueString())
-	target := resizeTargetFor(plan, state, int64(cluster.NodeCpu), int64(cluster.NodeRam), int64(cluster.DataDiskSize), cluster.FlavorId, aFlavorName)
+	target := resizeTargetFor(plan, int64(cluster.NodeCpu), int64(cluster.NodeRam), int64(cluster.DataDiskSize), cluster.FlavorId, aFlavorName)
 
 	// A resize never lowers cpu, ram or disk, whatever the plan said: the portal may have changed since.
 	if target.changed && target.shrinks(int64(cluster.NodeCpu), int64(cluster.NodeRam), int64(cluster.DataDiskSize)) {
@@ -1442,7 +1442,7 @@ func (r *resourceDatabase) ModifyPlan(ctx context.Context, request resource.Modi
 
 	// A state written before the actual_* attributes existed has none: the stored values stand in for them.
 	aCpu, aRam, aDisk := actualOr(state.ActualNodeCpu, state.NodeCpu), actualOr(state.ActualNodeRam, state.NodeRam), actualOr(state.ActualDataDiskSize, state.DataDiskSize)
-	target := resizeTargetFor(&plan, &state, aCpu, aRam, aDisk, state.ActualFlavorId.ValueString(), state.ActualFlavor.ValueString())
+	target := resizeTargetFor(&plan, aCpu, aRam, aDisk, state.ActualFlavorId.ValueString(), state.ActualFlavor.ValueString())
 	computeChanged := target.changed
 	policyChanged := !plan.StorageProfile.Equal(state.StorageProfile)
 	if computeChanged && policyChanged {
