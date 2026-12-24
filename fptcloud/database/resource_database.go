@@ -59,6 +59,18 @@ type databaseResourceModel struct {
 	NodeCore             types.Int64  `tfsdk:"node_core" json:"node_core"`
 	NodeRam              types.Int64  `tfsdk:"node_ram" json:"node_ram"`
 	DataDiskSize         types.Int64  `tfsdk:"data_disk_size" json:"data_disk_size"`
+	IsAutoscaling        types.Bool   `tfsdk:"is_autoscaling"`
+	AutoscaleFlavorList  types.String `tfsdk:"autoscale_flavor_list"`
+	CpuThreshold         types.Int64  `tfsdk:"cpu_threshold"`
+	RamThreshold         types.Int64  `tfsdk:"ram_threshold"`
+	TracingInterval      types.Int64  `tfsdk:"tracing_interval"`
+	StorageThreshold     types.Int64  `tfsdk:"storage_threshold"`
+	StorageScale         types.Int64  `tfsdk:"storage_scale"`
+	ActualNodeCpu        types.Int64  `tfsdk:"actual_node_cpu"`
+	ActualNodeRam        types.Int64  `tfsdk:"actual_node_ram"`
+	ActualFlavor         types.String `tfsdk:"actual_flavor"`
+	ActualFlavorId       types.String `tfsdk:"actual_flavor_id"`
+	ActualDataDiskSize   types.Int64  `tfsdk:"actual_data_disk_size"`
 	ClusterName          types.String `tfsdk:"cluster_name" json:"cluster_name"`
 	DatabaseName         types.String `tfsdk:"database_name" json:"database_name"`
 	VhostName            types.String `tfsdk:"vhost_name" json:"vhost_name"`
@@ -166,6 +178,9 @@ func (r *resourceDatabase) Create(ctx context.Context, request resource.CreateRe
 	}
 	currentState.Id = types.StringValue(clusterId)
 	currentState.Nodes = emptyNodesList()
+	currentState.ActualNodeCpu, currentState.ActualNodeRam = currentState.NodeCpu, currentState.NodeRam
+	currentState.ActualDataDiskSize = currentState.DataDiskSize
+	currentState.ActualFlavorId, currentState.ActualFlavor = currentState.FlavorId, currentState.Flavor
 
 	// Save the state as soon as the cluster exists, so a failure in a later step does not lose track of it.
 	response.Diagnostics.Append(response.State.Set(ctx, &currentState)...)
@@ -190,6 +205,19 @@ func (r *resourceDatabase) Create(ctx context.Context, request resource.CreateRe
 					err.Error(),
 				),
 			)
+			return
+		}
+	}
+
+	// Autoscale is turned on once the cluster has all its nodes and is running.
+	if currentState.autoscaleOn() {
+		tflog.Info(ctx, "Waiting for the cluster to be ready before turning autoscale on")
+		if err := r.waitClusterReady(ctx, clusterId, currentState.VpcId); err != nil {
+			response.Diagnostics.AddError("Cluster is not ready for autoscale", err.Error())
+			return
+		}
+		if err := r.applyAutoscale(ctx, clusterId, &currentState, nil); err != nil {
+			response.Diagnostics.AddError("Error turning autoscale on", err.Error())
 			return
 		}
 	}
@@ -268,6 +296,7 @@ func (r *resourceDatabase) Read(ctx context.Context, request resource.ReadReques
 	// Keep the value of number_of_node from the state
 	originalFlavorId := state.FlavorId
 	originalAdminPassword := state.AdminPassword
+	appliedCpu, appliedRam, appliedDisk := state.NodeCpu, state.NodeRam, state.DataDiskSize
 	tflog.Info(ctx, "Original FlavorId: "+originalFlavorId.ValueString())
 
 	var timeStart = time.Now()
@@ -288,6 +317,27 @@ func (r *resourceDatabase) Read(ctx context.Context, request resource.ReadReques
 		tflog.Info(ctx, err2.Error())
 		response.Diagnostics.Append(diag2.NewErrorDiagnostic("Error reading database currentState", err2.Error()))
 		response.Diagnostics.Append(diag2.NewErrorDiagnostic(errorCallingApi, err2.Error()))
+	}
+
+	if err2 == nil {
+		// actual_* always hold what the portal has; node_cpu, node_ram and data_disk_size hold it too, except
+		// where autoscale raised a size above what was applied: that size is kept so the plan has no change.
+		state.ActualFlavor = types.StringValue(r.actualFlavorName(state.VpcId.ValueString(), state.IsOps.ValueString(), state.ActualFlavorId.ValueString(), originalFlavorId.ValueString(), state.Flavor.ValueString()))
+		if err := r.refreshAutoscaleState(state.Id.ValueString(), &state); err != nil {
+			response.Diagnostics.Append(diag2.NewErrorDiagnostic("Error reading autoscale settings", err.Error()))
+		}
+		if keepAppliedSize(appliedCpu, state.ActualNodeCpu.ValueInt64(), state.computeScaleOn()) {
+			tflog.Info(ctx, fmt.Sprintf("node_cpu was raised to %d by autoscale; keeping applied %d", state.ActualNodeCpu.ValueInt64(), appliedCpu.ValueInt64()))
+			state.NodeCpu = appliedCpu
+		}
+		if keepAppliedSize(appliedRam, state.ActualNodeRam.ValueInt64(), state.computeScaleOn()) {
+			tflog.Info(ctx, fmt.Sprintf("node_ram was raised to %d by autoscale; keeping applied %d", state.ActualNodeRam.ValueInt64(), appliedRam.ValueInt64()))
+			state.NodeRam = appliedRam
+		}
+		if keepAppliedSize(appliedDisk, state.ActualDataDiskSize.ValueInt64(), state.storageScaleOn()) {
+			tflog.Info(ctx, fmt.Sprintf("data_disk_size was raised to %d by autoscale; keeping applied %d", state.ActualDataDiskSize.ValueInt64(), appliedDisk.ValueInt64()))
+			state.DataDiskSize = appliedDisk
+		}
 	}
 
 	// If the NumberOfNode field is reset or has no value after calling internalRead, restore it from the old state.
@@ -326,6 +376,10 @@ func (r *resourceDatabase) Update(ctx context.Context, request resource.UpdateRe
 		response.Diagnostics.Append(diag2.NewErrorDiagnostic("Error updating database resources", err.Error()))
 		return
 	}
+	if err := r.applyAutoscale(ctx, state.Id.ValueString(), &plan, &state); err != nil {
+		response.Diagnostics.Append(diag2.NewErrorDiagnostic("Error updating autoscale", err.Error()))
+		return
+	}
 
 	// Only handle tag_ids update
 	if !plan.TagIds.IsNull() && !plan.TagIds.IsUnknown() {
@@ -349,13 +403,37 @@ func (r *resourceDatabase) Update(ctx context.Context, request resource.UpdateRe
 
 	plan.Id = state.Id
 	plan.Nodes = state.Nodes
-	if plan.Nodes.IsNull() || plan.Nodes.IsUnknown() {
-		refreshed := databaseResourceModel{VpcId: state.VpcId}
-		if err := r.internalRead(ctx, state.Id.ValueString(), &refreshed); err != nil {
-			tflog.Warn(ctx, "Could not read nodes back after applying tags: "+err.Error())
+	// Read the cluster back: the actual_* attributes hold what the portal has after this update. A value the plan
+	// already fixed (no resize was planned) is kept; the next refresh brings it up to date.
+	refreshed := databaseResourceModel{VpcId: state.VpcId}
+	err := r.internalRead(ctx, state.Id.ValueString(), &refreshed)
+	if err != nil {
+		tflog.Warn(ctx, "Could not read the cluster back after the update: "+err.Error())
+		if plan.Nodes.IsNull() || plan.Nodes.IsUnknown() {
 			plan.Nodes = emptyNodesList()
+		}
+		refreshed.ActualNodeCpu, refreshed.ActualNodeRam, refreshed.ActualDataDiskSize = plan.NodeCpu, plan.NodeRam, plan.DataDiskSize
+		refreshed.ActualFlavorId = plan.FlavorId
+	} else if plan.Nodes.IsNull() || plan.Nodes.IsUnknown() {
+		plan.Nodes = refreshed.Nodes
+	}
+	if plan.ActualNodeCpu.IsUnknown() {
+		plan.ActualNodeCpu = refreshed.ActualNodeCpu
+	}
+	if plan.ActualNodeRam.IsUnknown() {
+		plan.ActualNodeRam = refreshed.ActualNodeRam
+	}
+	if plan.ActualDataDiskSize.IsUnknown() {
+		plan.ActualDataDiskSize = refreshed.ActualDataDiskSize
+	}
+	if plan.ActualFlavorId.IsUnknown() {
+		plan.ActualFlavorId = refreshed.ActualFlavorId
+	}
+	if plan.ActualFlavor.IsUnknown() {
+		if err != nil {
+			plan.ActualFlavor = plan.Flavor
 		} else {
-			plan.Nodes = refreshed.Nodes
+			plan.ActualFlavor = types.StringValue(r.actualFlavorName(plan.VpcId.ValueString(), plan.IsOps.ValueString(), plan.ActualFlavorId.ValueString(), plan.FlavorId.ValueString(), plan.Flavor.ValueString()))
 		}
 	}
 
@@ -446,6 +524,55 @@ func (r *resourceDatabase) Schema(ctx context.Context, request resource.SchemaRe
 			"data_disk_size": schema.Int64Attribute{
 				Required:    true,
 				Description: "The size of the data disk in each node of the database cluster.",
+			},
+			"is_autoscaling": schema.BoolAttribute{
+				Optional: true,
+				Description: "Turns Vertical Scaling (autoscale) on (`true`) or off. Left out, Terraform does not manage autoscale. " +
+					"Needs compute settings, storage settings, or both. To turn it off, node_cpu, node_ram and data_disk_size must first equal the `actual_*` values.",
+			},
+			"autoscale_flavor_list": schema.StringAttribute{
+				Optional:    true,
+				Description: "Compute autoscale: flavor ids the cluster may scale to, separated by commas. It must include the cluster's current flavor. Set it with `cpu_threshold`, `ram_threshold` and `tracing_interval`, or leave all four out.",
+			},
+			"cpu_threshold": schema.Int64Attribute{
+				Optional:    true,
+				Description: "Compute autoscale: CPU usage (%) that triggers a scale up. One of 50, 60, 70, 80, 85, 90-100.",
+			},
+			"ram_threshold": schema.Int64Attribute{
+				Optional:    true,
+				Description: "Compute autoscale: RAM usage (%) that triggers a scale up. One of 50, 60, 70, 80, 85, 90-100.",
+			},
+			"tracing_interval": schema.Int64Attribute{
+				Optional:    true,
+				Description: "Compute autoscale: minutes the usage is watched before scaling. One of 5, 10, 15.",
+			},
+			"storage_threshold": schema.Int64Attribute{
+				Optional:    true,
+				Description: "Storage autoscale: disk usage (%) that triggers a scale up. 50 to 80, step 5. Set it with `storage_scale`, or leave both out.",
+			},
+			"storage_scale": schema.Int64Attribute{
+				Optional:    true,
+				Description: "Storage autoscale: how much the disk grows (%). 10 to 100, step 10.",
+			},
+			"actual_node_cpu": schema.Int64Attribute{
+				Computed:    true,
+				Description: "CPU of each node on the portal, as of the last refresh.",
+			},
+			"actual_node_ram": schema.Int64Attribute{
+				Computed:    true,
+				Description: "RAM (GB) of each node on the portal, as of the last refresh.",
+			},
+			"actual_flavor": schema.StringAttribute{
+				Computed:    true,
+				Description: "Flavor name of the nodes on the portal, as of the last refresh.",
+			},
+			"actual_flavor_id": schema.StringAttribute{
+				Computed:    true,
+				Description: "Flavor id of the nodes on the portal, as of the last refresh.",
+			},
+			"actual_data_disk_size": schema.Int64Attribute{
+				Computed:    true,
+				Description: "Data disk size (GB) of each node on the portal, as of the last refresh.",
 			},
 			"cluster_name": schema.StringAttribute{
 				Required:    true,
@@ -657,6 +784,10 @@ func (r *resourceDatabase) internalRead(ctx context.Context, databaseId string, 
 		state.MasterCount = types.Int64Value(int64(cluster.MasterCount))
 		state.WorkerCount = types.Int64Value(int64(cluster.WorkerCount))
 		state.NodeCore = types.Int64Value(int64(cluster.NodeCore))
+		state.ActualNodeCpu = types.Int64Value(int64(cluster.NodeCpu))
+		state.ActualNodeRam = types.Int64Value(int64(cluster.NodeRam))
+		state.ActualDataDiskSize = types.Int64Value(int64(cluster.DataDiskSize))
+		state.ActualFlavorId = types.StringValue(cluster.FlavorId)
 		state.NodeCpu = types.Int64Value(int64(cluster.NodeCpu))
 		state.NodeRam = types.Int64Value(int64(cluster.NodeRam))
 		state.DataDiskSize = types.Int64Value(int64(cluster.DataDiskSize))
@@ -1032,11 +1163,27 @@ type databaseCreateResponseData struct {
 // existing cluster in place, mirroring the portal's "resize_instance" and
 // "change_iops" calls.
 func (r *resourceDatabase) updateResources(ctx context.Context, plan, state *databaseResourceModel) error {
-	computeChanged := !plan.NodeCpu.Equal(state.NodeCpu) ||
-		!plan.NodeRam.Equal(state.NodeRam) ||
-		!plan.DataDiskSize.Equal(state.DataDiskSize) ||
-		!plan.FlavorId.Equal(state.FlavorId) ||
-		!plan.Flavor.Equal(state.Flavor)
+	// What the portal has now decides what is a change: the resize starts from it, never from the state.
+	clusterId := state.Id.ValueString()
+	a, err := r.dataBaseClient.sendGet(common.ApiPath.DatabaseGet(clusterId))
+	if err != nil {
+		return fmt.Errorf("failed reading cluster %s: %v", clusterId, err)
+	}
+	var d databaseReadResponse
+	if err := json.Unmarshal(a, &d); err != nil {
+		return fmt.Errorf("failed parsing cluster %s: %v", clusterId, err)
+	}
+	cluster := d.Data.Cluster
+	aFlavorName := r.actualFlavorName(state.VpcId.ValueString(), state.IsOps.ValueString(), cluster.FlavorId, state.FlavorId.ValueString(), state.Flavor.ValueString())
+	target := resizeTargetFor(plan, int64(cluster.NodeCpu), int64(cluster.NodeRam), int64(cluster.DataDiskSize), cluster.FlavorId, aFlavorName)
+
+	// A resize never lowers cpu, ram or disk, whatever the plan said: the portal may have changed since.
+	if target.changed && target.shrinks(int64(cluster.NodeCpu), int64(cluster.NodeRam), int64(cluster.DataDiskSize)) {
+		return fmt.Errorf("resizing down is not supported: the cluster has cpu=%d ram=%d disk=%d on the portal, the resize asks for cpu=%d ram=%d disk=%d. "+
+			"Set node_cpu, node_ram and data_disk_size to at least the values on the portal", cluster.NodeCpu, cluster.NodeRam, cluster.DataDiskSize, target.cpu, target.ram, target.disk)
+	}
+
+	computeChanged := target.changed
 	policyChanged := !plan.StorageProfile.Equal(state.StorageProfile)
 	if !computeChanged && !policyChanged {
 		return nil
@@ -1045,20 +1192,7 @@ func (r *resourceDatabase) updateResources(ctx context.Context, plan, state *dat
 		return errors.New(mixedChangeMessage)
 	}
 
-	clusterId := state.Id.ValueString()
-
 	if computeChanged {
-		// The resize request needs cluster details the portal takes from the loaded cluster.
-		a, err := r.dataBaseClient.sendGet(common.ApiPath.DatabaseGet(clusterId))
-		if err != nil {
-			return fmt.Errorf("failed reading cluster %s: %v", clusterId, err)
-		}
-		var d databaseReadResponse
-		if err := json.Unmarshal(a, &d); err != nil {
-			return fmt.Errorf("failed parsing cluster %s: %v", clusterId, err)
-		}
-		cluster := d.Data.Cluster
-
 		// The portal sends the current policy along with the resize; it is not being changed here,
 		// so a failed lookup must not block the resize.
 		storageProfileId, err := r.resolveStoragePolicyId(state.VpcId.ValueString(), state.StorageProfile.ValueString())
@@ -1077,26 +1211,28 @@ func (r *resourceDatabase) updateResources(ctx context.Context, plan, state *dat
 			"version":            cluster.Version,
 			"type_db":            cluster.TypeDb,
 			"port_db":            cluster.PortDb,
-			"flavor_id":          plan.FlavorId.ValueString(),
-			"flavor":             plan.Flavor.ValueString(),
+			"flavor_id":          target.flavorId,
+			"flavor":             target.flavor,
 			"is_cluster":         cluster.IsCluster,
 			"storage_profile":    state.StorageProfile.ValueString(),
 			"storage_profile_id": storageProfileId,
-			"new_disk":           plan.DataDiskSize.ValueInt64(),
-			"new_cpu":            plan.NodeCpu.ValueInt64(),
-			"new_ram":            plan.NodeRam.ValueInt64(),
-			"current_disk":       state.DataDiskSize.ValueInt64(),
-			"current_cpu":        state.NodeCpu.ValueInt64(),
-			"current_ram":        state.NodeRam.ValueInt64(),
+			"new_disk":           target.disk,
+			"new_cpu":            target.cpu,
+			"new_ram":            target.ram,
+			"current_disk":       int64(cluster.DataDiskSize),
+			"current_cpu":        int64(cluster.NodeCpu),
+			"current_ram":        int64(cluster.NodeRam),
 			"node_type":          "data_node",
 		}
+		tflog.Info(ctx, fmt.Sprintf("Resize request: current(actual) cpu=%d ram=%d disk=%d -> new cpu=%d ram=%d disk=%d flavor=%s",
+			cluster.NodeCpu, cluster.NodeRam, cluster.DataDiskSize, target.cpu, target.ram, target.disk, target.flavorId))
 		if err := r.postUpdate(ctx, common.ApiPath.DatabaseResizeInstance(), body); err != nil {
 			return err
 		}
 		if err := r.waitForCluster(ctx, clusterId, func(c databaseData) bool {
-			return int64(c.NodeCpu) == plan.NodeCpu.ValueInt64() &&
-				int64(c.NodeRam) == plan.NodeRam.ValueInt64() &&
-				int64(c.DataDiskSize) == plan.DataDiskSize.ValueInt64()
+			return int64(c.NodeCpu) == target.cpu &&
+				int64(c.NodeRam) == target.ram &&
+				int64(c.DataDiskSize) == target.disk
 		}); err != nil {
 			return err
 		}
@@ -1237,11 +1373,20 @@ func (r *resourceDatabase) waitForCluster(ctx context.Context, clusterId string,
 
 // ModifyPlan rejects, at plan time, a change to an attribute that is fixed after creation and an update that changes both compute/disk and the storage policy.
 func (r *resourceDatabase) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
-	if request.State.Raw.IsNull() || request.Plan.Raw.IsNull() {
+	if request.Plan.Raw.IsNull() {
 		return
 	}
 	var plan, state databaseResourceModel
 	response.Diagnostics.Append(request.Plan.Get(ctx, &plan)...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	for _, p := range validateAutoscaleConfig(&plan) {
+		response.Diagnostics.AddAttributeError(path.Root(p.attr), p.summary, p.detail)
+	}
+	if request.State.Raw.IsNull() || response.Diagnostics.HasError() {
+		return
+	}
 	response.Diagnostics.Append(request.State.Get(ctx, &state)...)
 	if response.Diagnostics.HasError() {
 		return
@@ -1289,15 +1434,40 @@ func (r *resourceDatabase) ModifyPlan(ctx context.Context, request resource.Modi
 		return
 	}
 
-	computeChanged := !plan.NodeCpu.Equal(state.NodeCpu) ||
-		!plan.NodeRam.Equal(state.NodeRam) ||
-		!plan.DataDiskSize.Equal(state.DataDiskSize) ||
-		!plan.FlavorId.Equal(state.FlavorId) ||
-		!plan.Flavor.Equal(state.Flavor)
+	// cpu, ram and disk: the configuration against what the portal has (autoscale on or off decides how).
+	checkAutoscalePlan(&response.Diagnostics, &plan, &state)
+	if response.Diagnostics.HasError() {
+		return
+	}
+
+	// A state written before the actual_* attributes existed has none: the stored values stand in for them.
+	aCpu, aRam, aDisk := actualOr(state.ActualNodeCpu, state.NodeCpu), actualOr(state.ActualNodeRam, state.NodeRam), actualOr(state.ActualDataDiskSize, state.DataDiskSize)
+	target := resizeTargetFor(&plan, aCpu, aRam, aDisk, state.ActualFlavorId.ValueString(), state.ActualFlavor.ValueString())
+	computeChanged := target.changed
 	policyChanged := !plan.StorageProfile.Equal(state.StorageProfile)
 	if computeChanged && policyChanged {
 		response.Diagnostics.AddError("Unsupported combined change", mixedChangeMessage)
 		return
+	}
+
+	// actual_* only change when the cluster is resized, and only the ones the resize changes. The others keep their
+	// value, so the plan does not list "(known after apply)" lines for every resource that has some other change.
+	if !state.ActualNodeCpu.IsNull() && !state.ActualFlavorId.IsNull() {
+		for _, k := range []struct {
+			name string
+			keep bool
+			v    attr.Value
+		}{
+			{"actual_node_cpu", !computeChanged || target.cpu == aCpu, state.ActualNodeCpu},
+			{"actual_node_ram", !computeChanged || target.ram == aRam, state.ActualNodeRam},
+			{"actual_data_disk_size", !computeChanged || target.disk == aDisk, state.ActualDataDiskSize},
+			{"actual_flavor_id", !computeChanged || target.flavorId == state.ActualFlavorId.ValueString(), state.ActualFlavorId},
+			{"actual_flavor", !computeChanged || target.flavorId == state.ActualFlavorId.ValueString(), state.ActualFlavor},
+		} {
+			if k.keep {
+				response.Diagnostics.Append(response.Plan.SetAttribute(ctx, path.Root(k.name), k.v)...)
+			}
+		}
 	}
 
 	// Fail at plan time when the requested storage policy does not exist in the VPC.
@@ -1324,9 +1494,6 @@ func keepIfSameText(current types.String, fromServer string) types.String {
 // Attributes that cannot be changed after creation are not tracked here: ModifyPlan fails the plan for them.
 func databaseSnapshot(m *databaseResourceModel) driftSnapshot {
 	return driftSnapshot{
-		"node_cpu":        strconv.FormatInt(m.NodeCpu.ValueInt64(), 10),
-		"node_ram":        strconv.FormatInt(m.NodeRam.ValueInt64(), 10),
-		"data_disk_size":  strconv.FormatInt(m.DataDiskSize.ValueInt64(), 10),
 		"storage_profile": m.StorageProfile.ValueString(),
 	}
 }

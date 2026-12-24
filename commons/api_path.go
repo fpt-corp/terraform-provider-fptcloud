@@ -77,6 +77,18 @@ var ApiPath = struct {
 	DatabaseList            func(vpcId string, page, pageSize int) string
 	DatabaseVpcResources    func(vpcId string) string
 
+	DatabaseAlertList          func(clusterId string) string
+	DatabaseAlertCreate        func() string
+	DatabaseAlertUpdate        func() string
+	DatabaseActiveAutoscaling  func() string
+	DatabaseComputeScaleGet    func(clusterId string) string
+	DatabaseComputeScaleSet    func() string
+	DatabaseStorageScaleGet    func(clusterId string) string
+	DatabaseStorageScaleCreate func() string
+	DatabaseStorageScaleUpdate func() string
+	DatabaseDisableCompute     func() string
+	DatabaseDisableStorage     func() string
+
 	DatabaseBackupDetail     func(clusterId string) string
 	DatabaseBackupCapacity   func() string
 	DatabaseBackupDelete     func(clusterId string) string
@@ -552,6 +564,24 @@ var ApiPath = struct {
 	DatabaseVpcResources: func(vpcId string) string {
 		return fmt.Sprintf("/v1/xplat/database/management/cluster/resource/%s", vpcId)
 	},
+
+	DatabaseAlertList: func(clusterId string) string {
+		return fmt.Sprintf("/v1/xplat/database/monitoring/alert/list?cluster_id=%s", clusterId)
+	},
+	DatabaseAlertCreate:       func() string { return "/v1/xplat/database/monitoring/alert/create" },
+	DatabaseAlertUpdate:       func() string { return "/v1/xplat/database/monitoring/alert/update" },
+	DatabaseActiveAutoscaling: func() string { return "/v1/xplat/database/configure_management/active-autoscaling" },
+	DatabaseComputeScaleGet: func(clusterId string) string {
+		return fmt.Sprintf("/v1/xplat/database/configure_management/get_flavor/%s", clusterId)
+	},
+	DatabaseComputeScaleSet: func() string { return "/v1/xplat/database/configure_management/update_list_flavor" },
+	DatabaseStorageScaleGet: func(clusterId string) string {
+		return fmt.Sprintf("/v1/xplat/database/monitoring/autoscaling/detail?cluster_id=%s", clusterId)
+	},
+	DatabaseStorageScaleCreate: func() string { return "/v1/xplat/database/monitoring/autoscaling/create" },
+	DatabaseStorageScaleUpdate: func() string { return "/v1/xplat/database/monitoring/autoscaling/update" },
+	DatabaseDisableCompute:     func() string { return "/v1/xplat/database/monitoring/autoscaling/disable-compute" },
+	DatabaseDisableStorage:     func() string { return "/v1/xplat/database/monitoring/autoscaling/disable-storage" },
 
 	DatabaseBackupDetail: func(clusterId string) string {
 		return fmt.Sprintf("/v1/xplat/database/backup/detail/%s", clusterId)

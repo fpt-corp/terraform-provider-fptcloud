@@ -13,6 +13,17 @@
 
 - Fix: `fptcloud_managed_kubernetes_engine_v1` on OSP reports a worker pool's own network
 
+## [0.3.98] - 2026-12-24
+
+### Resource
+
+- Feat: `fptcloud_database` manages Vertical Scaling (autoscale): `is_autoscaling`, compute (`autoscale_flavor_list`, `cpu_threshold`, `ram_threshold`, `tracing_interval`) and storage (`storage_threshold`, `storage_scale`). Set them in the configuration to turn autoscale on at create, or on an existing cluster (settings already on the portal as configured are only recorded, no call is made). Leave them out and autoscale is not managed
+- Feat: `fptcloud_database` has new read-only `actual_node_cpu`, `actual_node_ram`, `actual_flavor`, `actual_flavor_id`, `actual_data_disk_size`: what the portal has, refreshed on every plan and apply
+- Change: `node_cpu`, `node_ram` and `data_disk_size` are compared with what the portal has. Portal above the configuration: with autoscale on only a warning; with autoscale off the plan fails until the configuration is updated (it used to be a warning and a resize down). Portal below: updated in place
+- Change: turning autoscale off needs `node_cpu`, `node_ram` and `data_disk_size` equal to the `actual_*` values
+- Change: lowering `node_cpu`, `node_ram` or `data_disk_size` in the configuration is an error (`Cannot reduce ...`), with autoscale on or off; a resize that would lower any of them is also refused at apply
+- Fix: a resize sends the size on the portal as the current size, and no longer lowers a size autoscale raised
+
 ## [0.3.97] - 2026-12-14
 
 ### Resource
