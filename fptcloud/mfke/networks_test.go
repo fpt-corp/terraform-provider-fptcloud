@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"terraform-provider-fptcloud/commons"
+	fptcloud_dfke "terraform-provider-fptcloud/fptcloud/dfke"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -25,6 +26,12 @@ func networkPool(name, networkId string) *managedKubernetesEnginePool {
 	} else {
 		p.NetworkID = types.StringValue(networkId)
 	}
+	return p
+}
+
+func baseNetworkPool(name, networkId string) *managedKubernetesEnginePool {
+	p := networkPool(name, networkId)
+	p.WorkerBase = types.BoolValue(true)
 	return p
 }
 
@@ -56,6 +63,9 @@ func TestValidateOspPoolNetworks(t *testing.T) {
 		{"pool on a registered network", []string{"net-ci"}, []*managedKubernetesEnginePool{networkPool("base", "net-cluster"), networkPool("ci", "net-ci")}, ""},
 		{"pool on an unregistered network", nil, []*managedKubernetesEnginePool{networkPool("base", "net-cluster"), networkPool("ci", "net-ci")}, `worker group "ci" must be the cluster network_id or one of additional_network_ids`},
 		{"cluster network listed as additional", []string{"net-cluster"}, []*managedKubernetesEnginePool{networkPool("base", "net-cluster")}, "must not contain the cluster network_id"},
+		{"base pool on the cluster network", []string{"net-ci"}, []*managedKubernetesEnginePool{baseNetworkPool("base", "net-cluster"), networkPool("ci", "net-ci")}, ""},
+		{"base pool without network_id", []string{"net-ci"}, []*managedKubernetesEnginePool{baseNetworkPool("base", "")}, ""},
+		{"base pool on a registered extra network", []string{"net-ci"}, []*managedKubernetesEnginePool{baseNetworkPool("base", "net-ci")}, `Worker group "base" has worker_base = true`},
 		{"nil pool", nil, []*managedKubernetesEnginePool{nil, networkPool("base", "net-cluster")}, ""},
 	}
 	for _, c := range cases {
@@ -233,4 +243,97 @@ func TestResourceModelMatchesSchema(t *testing.T) {
 	diags := state.Get(ctx, &model)
 	require.False(t, diags.HasError(), diags)
 	assert.True(t, model.AdditionalNetworkIds.IsNull())
+}
+
+// updateRecorder serves the VPC platform lookup and records every other
+// request that is not a GET.
+func updateRecorder(t *testing.T, platform string) (*resourceManagedKubernetesEngine, *[]string) {
+	t.Helper()
+	writes := &[]string{}
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.Method != http.MethodGet:
+			*writes = append(*writes, req.Method+" "+req.URL.Path)
+			_, _ = rw.Write([]byte(`{"error": false}`))
+		case strings.HasSuffix(req.URL.Path, "/user/tenants/enabled"):
+			_, _ = rw.Write([]byte(`{"id": "user-1"}`))
+		case strings.HasSuffix(req.URL.Path, "/vpc_user"):
+			_, _ = rw.Write([]byte(`{"data": {"platform": "` + platform + `"}}`))
+		default:
+			rw.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := commons.NewClientForTestingWithServer(server)
+	require.NoError(t, err)
+	return &resourceManagedKubernetesEngine{
+		client:        client,
+		mfkeClient:    newMfkeApiClient(client),
+		tenancyClient: fptcloud_dfke.NewTenancyApiClient(client),
+	}, writes
+}
+
+func networkCluster(version string, additional []string, pools ...*managedKubernetesEnginePool) *managedKubernetesEngine {
+	return &managedKubernetesEngine{
+		Id:                   types.StringValue("base-mgmt-ab12cd34"),
+		VpcId:                types.StringValue("vpc-1"),
+		K8SVersion:           types.StringValue(version),
+		NetworkID:            types.StringValue("net-cluster"),
+		AdditionalNetworkIds: stringsToSet(additional),
+		Pools:                pools,
+	}
+}
+
+// A wrong pool network must be reported before the version upgrade, the first
+// step of an update, is sent.
+func TestDiff_ChecksPoolNetworksBeforeChangingTheCluster(t *testing.T) {
+	cases := []struct {
+		name    string
+		to      *managedKubernetesEngine
+		wantErr string
+	}{
+		{"pool on an unregistered network", networkCluster("1.34.6", nil, baseNetworkPool("base", "net-cluster"), networkPool("ci", "net-ci")), "one of additional_network_ids"},
+		{"base pool on an extra network", networkCluster("1.34.6", []string{"net-ci"}, baseNetworkPool("base", "net-ci")), "worker_base = true"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r, writes := updateRecorder(t, "osp")
+			from := networkCluster("1.33.5", nil, baseNetworkPool("base", "net-cluster"))
+
+			d := r.Diff(context.Background(), from, c.to)
+
+			require.NotNil(t, d)
+			assert.Contains(t, d.Detail(), c.wantErr)
+			assert.Empty(t, *writes, "nothing may be sent to the platform")
+		})
+	}
+}
+
+func TestValidateClusterNetworksUpdate_Vmw(t *testing.T) {
+	r, _ := updateRecorder(t, "vmw")
+	from := networkCluster("1.31.4", nil, networkPool("a", "net-cluster"))
+
+	assert.Nil(t, r.validateClusterNetworksUpdate(context.Background(), from,
+		networkCluster("1.31.4", nil, baseNetworkPool("a", "net-other"), networkPool("b", "net-cluster"))),
+		"VMW pools choose their network freely")
+
+	d := r.validateClusterNetworksUpdate(context.Background(), from,
+		networkCluster("1.31.4", []string{"net-ci"}, networkPool("a", "net-cluster")))
+	require.NotNil(t, d)
+	assert.Contains(t, d.Detail(), "only supported on OSP")
+}
+
+func TestUpdateClusterNetworksBefore(t *testing.T) {
+	r, writes := updateRecorder(t, "osp")
+
+	after, d := r.updateClusterNetworksBefore(context.Background(), networkCluster("1.34.6", nil), networkCluster("1.34.6", nil))
+	require.Nil(t, d)
+	assert.Nil(t, after)
+	assert.Empty(t, *writes, "an unchanged list is not sent")
+
+	after, d = r.updateClusterNetworksBefore(context.Background(), networkCluster("1.34.6", []string{"net-a"}), networkCluster("1.34.6", []string{"net-b"}))
+	require.Nil(t, d)
+	assert.Equal(t, []string{"net-b"}, after, "net-a is removed after the pool update")
+	require.Len(t, *writes, 1)
+	assert.Contains(t, (*writes)[0], "/v2/edit-multiple-network/shoots/base-mgmt-ab12cd34")
 }

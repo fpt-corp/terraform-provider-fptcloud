@@ -71,9 +71,9 @@ func ospPoolNetworkId(workerNetworkId string, clusterNetworkId string) string {
 }
 
 // validateOspPoolNetworks checks, on OSP, that additional_network_ids does not
-// repeat the cluster network and that every pool sits on the cluster network or
-// on one of additional_network_ids. Pools without network_id use the cluster
-// network.
+// repeat the cluster network, that every pool sits on the cluster network or on
+// one of additional_network_ids, and that base pools sit on the cluster network.
+// Pools without network_id use the cluster network.
 func validateOspPoolNetworks(clusterNetworkId string, additional []string, pools []*managedKubernetesEnginePool) *diag2.ErrorDiagnostic {
 	allowed := map[string]bool{clusterNetworkId: true}
 	for _, id := range additional {
@@ -94,6 +94,15 @@ func validateOspPoolNetworks(clusterNetworkId string, additional []string, pools
 			d := diag2.NewErrorDiagnostic(
 				fmt.Sprintf("Worker network ID mismatch (%s and %s)", clusterNetworkId, pool.NetworkID.ValueString()),
 				fmt.Sprintf("Network ID of worker group \"%s\" must be the cluster network_id or one of additional_network_ids", pool.WorkerPoolID.ValueString()),
+			)
+			return &d
+		}
+		// The API accepts such a base pool on create but then refuses every
+		// later worker pool update of that cluster.
+		if pool.WorkerBase.ValueBool() && pool.NetworkID.ValueString() != clusterNetworkId {
+			d := diag2.NewErrorDiagnostic(
+				"Base worker group must use the cluster network",
+				fmt.Sprintf("Worker group \"%s\" has worker_base = true, so its network_id must be the cluster network_id (%s), not %s", pool.WorkerPoolID.ValueString(), clusterNetworkId, pool.NetworkID.ValueString()),
 			)
 			return &d
 		}
@@ -167,41 +176,43 @@ func (r *resourceManagedKubernetesEngine) editClusterNetworks(ctx context.Contex
 	return r.CheckForError(resp)
 }
 
-// updateClusterNetworksBefore runs the part of an update that has to happen
-// before the worker pool update: on OSP it checks the planned pools against
-// the planned network list and registers the networks being added. It returns
-// the list to send after the pool update, or nil when nothing is removed.
-func (r *resourceManagedKubernetesEngine) updateClusterNetworksBefore(ctx context.Context, from, to *managedKubernetesEngine) ([]string, *diag2.ErrorDiagnostic) {
-	fromIds := setToSortedStrings(from.AdditionalNetworkIds)
+// validateClusterNetworksUpdate checks the planned pools against the planned
+// network list. It runs before any step of an update, so that a wrong
+// network_id is reported while the cluster is still untouched.
+func (r *resourceManagedKubernetesEngine) validateClusterNetworksUpdate(ctx context.Context, from, to *managedKubernetesEngine) *diag2.ErrorDiagnostic {
 	toIds := setToSortedStrings(to.AdditionalNetworkIds)
 
-	// Nothing to do, and no API call, while every pool sits on the cluster
-	// network and no extra network is or was declared.
-	if len(fromIds) == 0 && len(toIds) == 0 && allPoolsOnNetwork(to.Pools, to.NetworkID.ValueString()) {
-		return nil, nil
+	// Nothing to check, and no API call, while every pool sits on the cluster
+	// network and no extra network is declared.
+	if len(toIds) == 0 && allPoolsOnNetwork(to.Pools, to.NetworkID.ValueString()) {
+		return nil
 	}
 
 	vpcId := from.VpcId.ValueString()
 	platform, err := r.tenancyClient.GetVpcPlatform(ctx, vpcId)
 	if err != nil {
 		d := diag2.NewErrorDiagnostic(platformVpcErrorPrefix+vpcId, err.Error())
-		return nil, &d
+		return &d
 	}
 	if !strings.EqualFold(platform, "osp") {
 		if len(toIds) > 0 {
 			d := diag2.NewErrorDiagnostic("additional_network_ids is not supported", "additional_network_ids is only supported on OSP VPCs")
-			return nil, &d
+			return &d
 		}
-		return nil, nil
+		return nil
 	}
 
-	if d := validateOspPoolNetworks(to.NetworkID.ValueString(), toIds, to.Pools); d != nil {
-		return nil, d
-	}
+	return validateOspPoolNetworks(to.NetworkID.ValueString(), toIds, to.Pools)
+}
 
-	before, after := networkListSteps(fromIds, toIds)
+// updateClusterNetworksBefore registers the networks being added, which has to
+// happen before the worker pool update. It returns the list to send after the
+// pool update, or nil when nothing is removed. additional_network_ids is only
+// ever non-empty on OSP: validateClusterNetworksUpdate rejects it elsewhere.
+func (r *resourceManagedKubernetesEngine) updateClusterNetworksBefore(ctx context.Context, from, to *managedKubernetesEngine) ([]string, *diag2.ErrorDiagnostic) {
+	before, after := networkListSteps(setToSortedStrings(from.AdditionalNetworkIds), setToSortedStrings(to.AdditionalNetworkIds))
 	if before != nil {
-		if d := r.editClusterNetworks(ctx, vpcId, platform, from.Id.ValueString(), from.K8SVersion.ValueString(), from.NetworkID.ValueString(), before); d != nil {
+		if d := r.editClusterNetworks(ctx, from.VpcId.ValueString(), "osp", from.Id.ValueString(), from.K8SVersion.ValueString(), from.NetworkID.ValueString(), before); d != nil {
 			return nil, d
 		}
 	}

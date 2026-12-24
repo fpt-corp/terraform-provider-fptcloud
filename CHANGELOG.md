@@ -6,6 +6,7 @@
 - Fix: `fptcloud_managed_kubernetes_engine_v1` on OSP reads a worker pool's `network_id` from the pool (`providerConfig.networkID`) instead of reporting the cluster network for every pool. Before, a pool on another subnet made every apply fail with "Provider produced inconsistent result", and leaving `network_id` out sent the cluster network back on the next pool update, so new nodes of that pool were created on the cluster subnet
 - Fix: a pool without `network_id` takes the network of the pool with the same name, not of the pool at the same position
 - Feat: the `network_id` of an existing worker pool cannot be changed; the update fails with an explanation instead of splitting the pool across two subnets
+- Feat: on OSP a pool with `worker_base = true` must use the cluster `network_id`, and pool networks are checked before any other step of an update is sent
 
 ### Data source
 

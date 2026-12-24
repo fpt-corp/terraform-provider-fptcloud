@@ -604,7 +604,7 @@ The `pools` block supports the following arguments. At least one pool is require
 **Optional:**
 * `worker_base` - (Optional) Whether this is the base worker pool (required for cluster operation). Default: `false`
 * `network_name` - (Optional) Subnet name. Computed from `network_id` if not specified
-* `network_id` - (Optional) Subnet ID. Uses cluster's `network_id` if not specified. On OSP it must be the cluster `network_id` or one of `additional_network_ids`. It cannot be changed on an existing pool
+* `network_id` - (Optional) Subnet ID. Uses cluster's `network_id` if not specified. On OSP it must be the cluster `network_id` or one of `additional_network_ids`. A base pool (`worker_base = true`) must use the cluster `network_id`. It cannot be changed on an existing pool
 * `container_runtime` - (Optional) Container runtime. Default: `"containerd"`
 * `is_enable_auto_repair` - (Optional) Enable automatic node repair. Default: `true`
 * `pool_tags` - (Optional) Set of tag IDs set on this worker pool alone, on top of the ones inherited from the cluster's `tags`. Inherited tags need not be listed here, though listing one is harmless. Resolve IDs with the `fptcloud_tagging` data source; see [Tagging a Cluster](#tagging-a-cluster) for an example and `tags` above for how propagation works.
@@ -664,7 +664,7 @@ The following fields are only validated when `vgpu_id` is set (indicating a GPU 
 - **Base worker pools**: Cannot have taints when `worker_base = true`
 
 ### Network Validation
-- **Worker pool network (OSP)**: Each pool's `network_id` must be the cluster `network_id` or one of `additional_network_ids`; `additional_network_ids` must not contain the cluster `network_id`
+- **Worker pool network (OSP)**: Each pool's `network_id` must be the cluster `network_id` or one of `additional_network_ids`; a pool with `worker_base = true` must use the cluster `network_id`; `additional_network_ids` must not contain the cluster `network_id`
 - **Worker pool network change**: The `network_id` of an existing pool cannot be changed
 - **Network overlay**: Must be either `"Always"` or `"CrossSubnet"`
 - **Network type**: Must be either `"calico"` or `"cilium"`

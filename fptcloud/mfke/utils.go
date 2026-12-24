@@ -796,6 +796,12 @@ func (r *resourceManagedKubernetesEngine) CheckForError(a []byte) *diag2.ErrorDi
 
 // diff
 func (r *resourceManagedKubernetesEngine) Diff(ctx context.Context, from *managedKubernetesEngine, to *managedKubernetesEngine) *diag2.ErrorDiagnostic {
+	// Check the pool networks first: the steps below change the cluster one by
+	// one, and a version upgrade cannot be undone.
+	if err := r.validateClusterNetworksUpdate(ctx, from, to); err != nil {
+		return err
+	}
+
 	// Handle Version changes
 	if from.K8SVersion != to.K8SVersion {
 		err := r.upgradeVersion(ctx, from, to)
