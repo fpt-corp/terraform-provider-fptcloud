@@ -1618,6 +1618,14 @@ func (r *resourceManagedKubernetesEngine) upgradeVersion(ctx context.Context, fr
 		return &d
 	}
 	platform = strings.ToLower(platform)
+	if platform == "osp" {
+		// While another operation runs, the API holds the upgrade request back
+		// for longer than the gateway waits: the call fails with a 504, yet the
+		// upgrade starts later.
+		if d := r.waitForReconcile(ctx, from, false); d != nil {
+			return d
+		}
+	}
 	v1Path := commons.ApiPath.ManagedFKEUpgradeVersion(vpcId, platform, clusterId, targetVersion)
 	v2Path := commons.ApiPath.ManagedFKEUpgradeVersionV2(vpcId, platform, clusterId, targetVersion)
 	path, fallbackPath := v1Path, v2Path

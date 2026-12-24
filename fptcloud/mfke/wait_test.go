@@ -59,7 +59,7 @@ func (f *fakeCluster) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 			"status": {"lastOperation": {"type": "Reconcile", "state": "` + state + `", "progress": 50}}}}`))
 	case req.Method != http.MethodGet:
 		name := "other"
-		for _, n := range []string{"edit-multiple-network", "configure-worker", "tag"} {
+		for _, n := range []string{"upgrade_version_cluster", "edit-multiple-network", "configure-worker", "tag"} {
 			if strings.Contains(path, n) {
 				name = n
 				break
@@ -133,10 +133,10 @@ func TestWaitForReconcile_StopsOnTimeoutAndCancel(t *testing.T) {
 	require.NotNil(t, r.waitForReconcile(ctx, networkCluster("1.34.6", nil), true))
 }
 
-// A network list change, and a pool change while extra networks are in use, must
-// each reach an idle cluster. Tags are sent right after them and do not matter
+// A version upgrade, a network list change, and a pool change while extra
+// networks are in use, must each reach an idle cluster. Tags are sent right after them and do not matter
 // here.
-func TestDiff_WaitsBetweenNetworkAndPoolChanges(t *testing.T) {
+func TestDiff_WaitsBetweenChanges(t *testing.T) {
 	base, ci := baseNetworkPool("base", "net-cluster"), networkPool("ci", "net-ci")
 	ci2 := networkPool("ci2", "net-ci")
 	one := networkCluster("1.34.6", nil, base)
@@ -149,6 +149,8 @@ func TestDiff_WaitsBetweenNetworkAndPoolChanges(t *testing.T) {
 		{"add network and pool", one, two, []string{"edit-multiple-network", "configure-worker"}},
 		{"remove network and pool", two, one, []string{"configure-worker (busy)", "edit-multiple-network"}},
 		{"add a pool to a known network", two, networkCluster("1.34.6", []string{"net-ci"}, base, ci, ci2), []string{"configure-worker"}},
+		{"upgrade", one, networkCluster("1.35.12", nil, base), []string{"upgrade_version_cluster"}},
+		{"upgrade, add network and pool", one, networkCluster("1.35.12", []string{"net-ci"}, base, ci), []string{"upgrade_version_cluster", "edit-multiple-network", "configure-worker"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -163,6 +165,9 @@ func TestDiff_WaitsBetweenNetworkAndPoolChanges(t *testing.T) {
 				m.ClusterAutoscaler = types.ObjectNull(nil)
 				m.ClusterEndpointAccess = types.ObjectNull(nil)
 				m.Tags = stringsToSet(nil)
+				for _, p := range m.Pools {
+					p.PoolTags = stringsToSet(nil) // a set without element type never equals itself
+				}
 			}
 			d := newFakeCluster(t, f).Diff(context.Background(), &from, &to)
 			require.Nil(t, d)
