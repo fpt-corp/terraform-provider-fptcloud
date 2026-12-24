@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -70,7 +71,7 @@ func runModifyPlan(t *testing.T, plan, state databaseResourceModel) diag.Diagnos
 	require.False(t, p.Set(ctx, &plan).HasError())
 	require.False(t, s.Set(ctx, &state).HasError())
 
-	var resp resource.ModifyPlanResponse
+	resp := resource.ModifyPlanResponse{Plan: p}
 	r.ModifyPlan(ctx, resource.ModifyPlanRequest{Plan: p, State: tfsdk.State{Schema: s.Schema, Raw: s.Raw}}, &resp)
 	return resp.Diagnostics
 }
@@ -275,41 +276,29 @@ func TestDriftSnapshotRoundTripAndWarnings(t *testing.T) {
 	addDriftWarnings(&same, loaded, databaseSnapshot(&applied), databaseSnapshot(&applied))
 	assert.Empty(t, same)
 
-	// Portal changed two attributes and the configuration still has the applied values:
-	// one warning each, in a stable order.
+	// The portal changed the storage policy and the configuration still has the applied one: one warning.
+	// (cpu, ram and disk are not here: they are checked against the actual_* attributes, see autoscale_test.go.)
 	onPortal := testDatabaseModel()
-	onPortal.DataDiskSize = types.Int64Value(30)
-	onPortal.NodeCpu = types.Int64Value(8)
+	onPortal.StorageProfile = types.StringValue("HDD")
 	var warnings diag.Diagnostics
 	addDriftWarnings(&warnings, loaded, databaseSnapshot(&onPortal), databaseSnapshot(&applied))
-	require.Len(t, warnings, 2)
+	require.Len(t, warnings, 1)
 	assert.Equal(t, diag.SeverityWarning, warnings[0].Severity())
 	assert.Equal(t,
-		"`data_disk_size` was changed outside of Terraform (applied: 10, on the portal now: 30). The next apply will set it back to 10.",
+		"`storage_profile` was changed outside of Terraform (applied: SSD, on the portal now: HDD). The next apply will set it back to SSD.",
 		warnings[0].Detail())
-	assert.Contains(t, warnings[1].Detail(), "`node_cpu` was changed outside of Terraform (applied: 2, on the portal now: 8)")
 
-	// The configuration was updated to the portal's values: nothing is set back, so no warning,
-	// although the applied values in the private state are still the old ones.
+	// The configuration was updated to the portal's value: nothing is set back, so no warning.
 	var aligned diag.Diagnostics
 	addDriftWarnings(&aligned, loaded, databaseSnapshot(&onPortal), databaseSnapshot(&onPortal))
 	assert.Empty(t, aligned)
 
 	// The configuration asks for a third value: the plan shows that change, it is not a set-back.
 	third := testDatabaseModel()
-	third.DataDiskSize = types.Int64Value(50)
-	third.NodeCpu = types.Int64Value(8)
+	third.StorageProfile = types.StringValue("NVMe")
 	var other diag.Diagnostics
 	addDriftWarnings(&other, loaded, databaseSnapshot(&onPortal), databaseSnapshot(&third))
 	assert.Empty(t, other)
-
-	// Only the attribute the plan sets back is reported.
-	partly := testDatabaseModel()
-	partly.NodeCpu = types.Int64Value(8)
-	var one diag.Diagnostics
-	addDriftWarnings(&one, loaded, databaseSnapshot(&onPortal), databaseSnapshot(&partly))
-	require.Len(t, one, 1)
-	assert.Contains(t, one[0].Detail(), "`data_disk_size` was changed outside of Terraform")
 }
 
 // clusterSequence answers the cluster detail with the given statuses in turn (the last one repeats).
@@ -354,4 +343,17 @@ func TestWaitForClusterAfterResize(t *testing.T) {
 	assert.NoError(t, wait(clusterSequence(s("running", 2), s("running", 2), s("running", 2), s("resizing", 2), s("running", 4))))
 	// failed stops at once
 	assert.ErrorContains(t, wait(clusterSequence(s("resizing", 2), s("failed", 2))), "entered failed status")
+}
+
+func runModifyPlanNoState(t *testing.T, plan databaseResourceModel) diag.Diagnostics {
+	t.Helper()
+	ctx := context.Background()
+	r := &resourceDatabase{}
+	var schemaResp resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &schemaResp)
+	p := tfsdk.Plan{Schema: schemaResp.Schema}
+	require.False(t, p.Set(ctx, &plan).HasError())
+	resp := resource.ModifyPlanResponse{Plan: p}
+	r.ModifyPlan(ctx, resource.ModifyPlanRequest{Plan: p, State: tfsdk.State{Schema: schemaResp.Schema, Raw: tftypes.NewValue(schemaResp.Schema.Type().TerraformType(ctx), nil)}}, &resp)
+	return resp.Diagnostics
 }

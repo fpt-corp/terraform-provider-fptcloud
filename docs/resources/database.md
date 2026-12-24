@@ -123,7 +123,7 @@ Resource này **không bao giờ** destroy rồi tạo lại cluster khi bạn �
 
 | Sửa tại chỗ (gọi API của cluster) | Không đổi được bằng Terraform (plan báo lỗi, đổi trên portal) | Không đổi được sau khi tạo (plan báo lỗi) |
 |---|---|---|
-| `node_cpu`, `node_ram`, `data_disk_size`, `flavor`, `flavor_id` (resize)<br>`storage_profile` (đổi storage policy)<br>`tag_ids` | `admin_password`, `maintenance_email`, `day_of_week_maintenance`, `time_maintenance` | `vpc_id`, `network_id`, `vm_network`, `type_config`, `type_db`, `version`, `vdc_name`, `is_cluster`, `master_count`, `worker_count`, `node_core`, `cluster_name`, `database_name`, `vhost_name`, `is_public`, `edge_id`, `edition`, `is_ops`, `number_of_node`, `number_of_shard`, `domain_name` |
+| `node_cpu`, `node_ram`, `data_disk_size`, `flavor`, `flavor_id` (resize)<br>`storage_profile` (đổi storage policy)<br>`tag_ids`<br>`is_autoscaling`, `autoscale_flavor_list`, `cpu_threshold`, `ram_threshold`, `tracing_interval`, `storage_threshold`, `storage_scale` (autoscale) | `admin_password`, `maintenance_email`, `day_of_week_maintenance`, `time_maintenance` | `vpc_id`, `network_id`, `vm_network`, `type_config`, `type_db`, `version`, `vdc_name`, `is_cluster`, `master_count`, `worker_count`, `node_core`, `cluster_name`, `database_name`, `vhost_name`, `is_public`, `edge_id`, `edition`, `is_ops`, `number_of_node`, `number_of_shard`, `domain_name` |
 
 Đổi một trường ở cột thứ ba thì `terraform plan` báo lỗi, ví dụ:
 
@@ -146,19 +146,18 @@ thì cũng được giữ nguyên.
 
 ### Cảnh báo khi có thay đổi ngoài Terraform
 
-Sau mỗi lần create/update, provider ghi lại giá trị đã áp dụng của `node_cpu`, `node_ram`,
-`data_disk_size` và `storage_profile`. Khi `terraform plan`/`apply` thấy portal đang có giá trị khác
-**và** config vẫn giữ giá trị đã áp dụng (tức apply sẽ đưa về giá trị cũ), nó hiện một cảnh báo cho từng trường:
+Sau mỗi lần create/update, provider ghi lại giá trị đã áp dụng của `storage_profile`.
+(`node_cpu`, `node_ram`, `data_disk_size` được so với giá trị thật trên portal, xem [Autoscale](#autoscale-vertical-scaling).) Khi `terraform plan`/`apply` thấy portal đang có giá trị khác
+**và** config vẫn giữ giá trị đã áp dụng (tức apply sẽ đưa về giá trị cũ), nó hiện một cảnh báo:
 
 ```text
-Warning: data_disk_size was changed outside of Terraform
+Warning: storage_profile was changed outside of Terraform
 
-`data_disk_size` was changed outside of Terraform (applied: 10, on the portal now: 30).
-The next apply will set it back to 10.
+`storage_profile` was changed outside of Terraform (applied: X, on the portal now: Y).
+The next apply will set it back to X.
 ```
 
-Cảnh báo này chỉ là thông tin. Nếu bạn đã sửa config theo giá trị trên portal (ví dụ đổi
-`data_disk_size` thành 30 sau khi resize trên portal), plan không có thay đổi và không còn cảnh báo. Cluster đã tạo trước khi có tính năng này chưa có giá trị đã
+Cảnh báo này chỉ là thông tin. Nếu bạn đã sửa config theo giá trị trên portal, plan không có thay đổi và không còn cảnh báo. Cluster đã tạo trước khi có tính năng này chưa có giá trị đã
 áp dụng, nên chưa có cảnh báo cho tới lần apply kế tiếp.
 
 Đổi `admin_password`, `maintenance_email`, `day_of_week_maintenance` hoặc `time_maintenance` trong config
@@ -174,6 +173,162 @@ To create the cluster again, use `terraform apply -replace=...`.
 
 Portal không trả các giá trị này nên Terraform không phát hiện được nếu bạn đổi chúng trên portal;
 giá trị trong lỗi là giá trị đã ghi lúc tạo (riêng mật khẩu không được in ra).
+
+### Autoscale (Vertical Scaling)
+
+Portal có thể tự tăng cluster khi tải cao:
+
+- **Storage:** khi disk dùng tới ngưỡng, disk tự tăng thêm một tỷ lệ % (ví dụ 3000 → 3300).
+- **Compute:** khi CPU/RAM vượt ngưỡng trong một khoảng thời gian, cluster chuyển sang flavor lớn hơn trong danh sách cho phép,
+  nên `node_cpu`, `node_ram` đổi theo.
+
+Resource này quản lý cấu hình autoscale và hiểu rằng các giá trị đã được autoscale tăng **không phải** là drift: provider không
+hạ chúng về giá trị trong tfvars. Hướng dẫn từng bước cho cluster đã có:
+[Import và bật autoscale storage cho cluster cũ](../guides/database-autoscale-storage.md).
+
+#### Các trường
+
+| Trường | Kiểu | Nhóm | Giá trị | Ý nghĩa |
+|---|---|---|---|---|
+| `is_autoscaling` | bool | chung | `true` / `false` | `true` bật autoscale, `false` tắt. **Bỏ trường này = Terraform không quản lý autoscale** (coi là tắt). |
+| `autoscale_flavor_list` | string | compute | các `flavor_id` cách nhau bằng dấu phẩy | Các flavor cluster được phép scale tới. **Phải có flavor hiện tại của cluster.** Thứ tự không quan trọng. |
+| `cpu_threshold` | number | compute | 50, 60, 70, 80, 85, 90–100 | Ngưỡng CPU (%) kích hoạt scale up. |
+| `ram_threshold` | number | compute | 50, 60, 70, 80, 85, 90–100 | Ngưỡng RAM (%) kích hoạt scale up. |
+| `tracing_interval` | number | compute | 5, 10, 15 | Số phút theo dõi trước khi scale. |
+| `storage_threshold` | number | storage | 50 đến 80, bước 5 | Ngưỡng dùng disk (%) kích hoạt scale up. |
+| `storage_scale` | number | storage | 10 đến 100, bước 10 | Tỷ lệ (%) disk tăng thêm mỗi lần. |
+| `actual_node_cpu`, `actual_node_ram`, `actual_flavor`, `actual_flavor_id`, `actual_data_disk_size` | number/string | (read-only) | | Giá trị **thật** trên portal, cập nhật mỗi lần `plan`/`apply`. |
+
+Quy tắc đặt trường (vi phạm thì `terraform plan` báo lỗi, chưa gọi API):
+
+- Nhóm **compute** phải đặt **đủ cả 4 trường** (`autoscale_flavor_list`, `cpu_threshold`, `ram_threshold`, `tracing_interval`) hoặc bỏ cả 4.
+  Thiếu một trường nghĩa là compute autoscale **tắt**.
+- Nhóm **storage** phải đặt **đủ cả 2 trường** (`storage_threshold`, `storage_scale`) hoặc bỏ cả 2.
+- `is_autoscaling = true` cần ít nhất một nhóm (compute, storage hoặc cả hai). Đặt trường của một nhóm mà không có `is_autoscaling = true` cũng là lỗi.
+- Hai nhóm độc lập với nhau: có thể chỉ bật storage, chỉ bật compute, hoặc cả hai.
+
+#### Ví dụ
+
+```terraform
+# Cả compute và storage
+resource "fptcloud_database" "db" {
+  # ... các trường bắt buộc khác
+  flavor_id      = "35b673be-a58d-490c-bce4-f5f350ff7a6c"
+  flavor         = "4C6G"
+  node_cpu       = 4
+  node_ram       = 6
+  data_disk_size = 100
+
+  is_autoscaling        = true
+  autoscale_flavor_list = "35b673be-a58d-490c-bce4-f5f350ff7a6c,3f0f99be-656c-42f6-ba30-2ae7a933b2fc" # có flavor hiện tại
+  cpu_threshold         = 85
+  ram_threshold         = 85
+  tracing_interval      = 5
+  storage_threshold     = 75
+  storage_scale         = 60
+}
+
+# Chỉ storage
+resource "fptcloud_database" "db_storage_only" {
+  # ...
+  data_disk_size = 100
+
+  is_autoscaling    = true
+  storage_threshold = 80
+  storage_scale     = 20
+}
+```
+
+#### Khi nào autoscale được bật
+
+- **Lúc tạo cluster:** nếu tfvars có các trường autoscale, provider chờ cluster có đủ node và ở trạng thái `running`
+  (có thể mất vài phút), rồi bật autoscale và cấu hình compute và/hoặc storage theo tfvars. Không có các trường này thì autoscale không được bật.
+- **Cluster đã có:** thêm các trường vào tfvars rồi `apply`. Provider kiểm tra portal trước: phần nào portal **đã bật đúng như tfvars**
+  thì chỉ ghi nhận vào state (**không gọi API ghi**); phần nào khác hoặc chưa có thì tạo/cập nhật theo tfvars. Chỉ nhóm có trong tfvars mới
+  được xử lý: portal bật cả compute và storage mà tfvars chỉ có storage thì compute **không bị đụng tới**.
+  Xem [hướng dẫn](../guides/database-autoscale-storage.md).
+- **Notification:** portal bắt buộc cluster có notification email cho Vertical Scaling mới bật được autoscale. Provider tự kiểm tra
+  và tạo/bật lại nó (dùng email đã có trên portal, nếu không có thì dùng `maintenance_email`). Không có email nào thì apply báo lỗi.
+
+Gọi API theo thứ tự: notification → bật autoscale → cấu hình compute → cấu hình storage.
+
+#### So sánh với portal (cpu, ram, disk)
+
+`node_cpu`, `node_ram`, `data_disk_size` trong tfvars được so với giá trị thật trên portal (`actual_*`), riêng từng loại:
+CPU và RAM theo **compute** autoscale, disk theo **storage** autoscale.
+
+| Portal so với tfvars | Autoscale (của loại đó) **bật** | Autoscale **tắt** hoặc không quản lý |
+|---|---|---|
+| Bằng nhau | Không có gì | Không có gì |
+| Portal **lớn hơn** | **Chỉ cảnh báo** "đã được autoscale, hãy cập nhật tfvars". Không lỗi, không thay đổi, không chặn thao tác khác | **Lỗi, chặn plan/apply**: yêu cầu cập nhật tfvars theo portal |
+| Portal **nhỏ hơn** | Update in place: Terraform resize lên theo tfvars | Update in place: Terraform resize lên theo tfvars |
+
+Ví dụ autoscale bật, tfvars `data_disk_size = 60`, portal đã tự tăng lên 70:
+
+```text
+No changes. Your infrastructure matches the configuration.
+
+Warning: data_disk_size was raised by autoscale
+
+The disk was scaled up by autoscale to 70 on the portal; `data_disk_size` in
+the configuration is 60. Nothing is changed. Update `data_disk_size` to 70
+soon, so the configuration matches the portal.
+```
+
+Cùng tình huống nhưng autoscale tắt:
+
+```text
+Error: data_disk_size was resized on the portal
+
+The disk was resized on the portal to 70, but `data_disk_size` in the
+configuration is 60 (autoscale is off, so Terraform would shrink it). Update
+`data_disk_size` to 70 so the configuration matches the portal, then apply again.
+```
+
+Khi cảnh báo xuất hiện, hãy cập nhật tfvars theo giá trị trong `actual_*` khi thuận tiện; cảnh báo biến mất khi tfvars bằng portal.
+
+**Khi gọi resize:** `current_cpu`, `current_ram`, `current_disk` luôn là giá trị thật trên portal, và giá trị đã được autoscale tăng
+**không bị hạ** khi bạn đổi một giá trị khác (ví dụ tăng disk khi RAM đã được autoscale từ 6 lên 8 thì RAM vẫn là 8, flavor vẫn là flavor hiện tại của portal).
+
+**Không bao giờ resize giảm.** Hạ `node_cpu`, `node_ram` hoặc `data_disk_size` trong tfvars so với giá trị đã apply làm `terraform plan`
+báo lỗi `Cannot reduce ...`, dù autoscale bật hay tắt. Provider còn kiểm tra lại lúc apply nên một resize xuống bị từ chối nếu portal đổi giữa lúc plan và apply.
+Portal cũng không thực hiện việc giảm disk.
+
+#### Các trường `actual_*`
+
+`actual_node_cpu`, `actual_node_ram`, `actual_flavor`, `actual_flavor_id`, `actual_data_disk_size` luôn là giá trị thật trên portal, được làm mới
+mỗi lần `plan`/`apply`. `node_cpu`, `node_ram`, `data_disk_size` trong state giữ giá trị bạn đã apply. Có thể dùng `actual_*` làm output
+hoặc để sao chép giá trị vào tfvars. Trong plan chúng chỉ hiện `(known after apply)` khi plan có resize.
+
+#### Tắt autoscale
+
+- **Tắt toàn bộ:** bỏ `is_autoscaling` (và các trường autoscale) hoặc đặt `is_autoscaling = false`. Trước đó phải đặt `node_cpu`, `node_ram`,
+  `data_disk_size` trong tfvars **bằng đúng** `actual_*`, nếu không `terraform plan` báo lỗi `Update the sizes before turning autoscale off`.
+  Cấu hình compute/storage trên portal được giữ lại (chỉ cờ bật/tắt đổi), nên bật lại sau đó sẽ chỉ ghi nhận.
+- **Tắt riêng một nhóm:** khi `is_autoscaling = true`, bỏ cả nhóm compute (hoặc storage) thì chỉ nhóm đó bị tắt; cần `node_cpu`/`node_ram`
+  (hoặc `data_disk_size`) bằng `actual_*` tương ứng. Nhóm còn lại không đổi.
+
+#### Lỗi thường gặp
+
+| Thông báo | Nguyên nhân và cách xử lý |
+|---|---|
+| `Incomplete compute autoscale` / `Incomplete storage autoscale` | Thiếu trường trong nhóm: đặt đủ 4 (compute) hoặc 2 (storage), hoặc bỏ cả nhóm. |
+| `Autoscale is not turned on` | Có trường autoscale nhưng không có `is_autoscaling = true`. |
+| `Nothing to autoscale` | `is_autoscaling = true` nhưng không có nhóm nào. |
+| `Invalid <trường>` | Giá trị không nằm trong tập cho phép (bảng trên). |
+| `autoscale_flavor_list must include the cluster's flavor` | Thêm flavor hiện tại (xem `actual_flavor_id`) vào danh sách. |
+| `<trường> was resized on the portal` | Autoscale đang tắt/không quản lý mà portal lớn hơn tfvars: cập nhật tfvars theo `actual_*`, hoặc bật `is_autoscaling` nếu portal đang tự scale. |
+| `Cannot reduce <trường>` | Bạn hạ giá trị trong tfvars: resize giảm không được hỗ trợ. |
+| `Update the sizes before turning autoscale off` | Muốn tắt autoscale thì `node_cpu`/`node_ram`/`data_disk_size` phải bằng `actual_*`. |
+| `Cluster is not ready for autoscale` | Lúc tạo, cluster chưa có đủ node/chưa `running` trong thời gian chờ (30 phút). Kiểm tra cluster trên portal. |
+| `... has no notification email for Vertical Scaling` | Cluster chưa có email thông báo và `maintenance_email` trống: thêm email trên portal (Notification) rồi apply lại. |
+
+#### Lưu ý
+
+- Cluster **không** khai báo autoscale trong tfvars được coi là autoscale tắt. Nếu trên portal cluster đó vẫn tự scale, `terraform plan` báo lỗi
+  mỗi khi portal lớn hơn tfvars cho tới khi bạn cập nhật tfvars hoặc thêm các trường autoscale.
+- Khi cluster được quản lý autoscale, mỗi lần refresh provider gọi thêm vài API đọc (cấu hình compute và storage) cho resource đó.
+- Disk tăng từ autoscale được tính bằng GB giống `data_disk_size`; portal không thực hiện việc giảm disk.
 
 ### Đổi cấu hình (resize) và storage policy
 
@@ -221,9 +376,11 @@ Sau khi gọi API, provider đợi (tối đa 30 phút, đọc lại mỗi 10 gi
   đã áp dụng nên chưa có cảnh báo "changed outside of Terraform" cho tới lần create/update kế tiếp.
 - **Cluster import:** API không trả `flavor`, `flavor_id`, `is_ops`, `is_public`, `vhost_name`, `number_of_node`,
   `number_of_shard` và các giá trị bảo trì, nên sau `terraform import` các trường này trống trong state và `plan`
-  đề xuất update tại chỗ để ghi giá trị trong config vào state. Vì `flavor`/`flavor_id` đổi từ trống sang có giá
-  trị, lần apply đó có thể được coi là đổi cấu hình và **gọi API resize**. Hãy xem kỹ `plan` sau khi import và chỉ
-  apply khi chắc chắn.
+  đề xuất update tại chỗ để ghi giá trị trong config vào state. Nếu `flavor_id` trong config bằng flavor đang có trên cluster
+  và `node_cpu`, `node_ram`, `data_disk_size` bằng giá trị trên portal, lần apply đó **chỉ ghi vào state, không gọi API resize**.
+  Hãy xem kỹ `plan` sau khi import: nếu các giá trị đó khác portal thì plan sẽ báo lỗi hoặc resize theo bảng ở mục Autoscale.
+- **Cluster đã có autoscale trên portal:** thêm các trường autoscale vào config để Terraform ghi nhận (không gọi API ghi nếu giống portal).
+  Xem [hướng dẫn import và bật autoscale storage](../guides/database-autoscale-storage.md).
 
 ## Example Usage
 
@@ -359,6 +516,13 @@ resource "fptcloud_database" "mysql_ha" {
 
 ### Optional
 
+- `autoscale_flavor_list` (String) Compute autoscale: flavor ids the cluster may scale to, separated by commas. It must include the cluster's current flavor. Set it with `cpu_threshold`, `ram_threshold` and `tracing_interval`, or leave all four out.
+- `cpu_threshold` (Number) Compute autoscale: CPU usage (%) that triggers a scale up. One of 50, 60, 70, 80, 85, 90-100.
+- `is_autoscaling` (Boolean) Turns Vertical Scaling (autoscale) on (`true`) or off. Left out, Terraform does not manage autoscale. Needs compute settings, storage settings, or both. To turn it off, node_cpu, node_ram and data_disk_size must first equal the `actual_*` values.
+- `ram_threshold` (Number) Compute autoscale: RAM usage (%) that triggers a scale up. One of 50, 60, 70, 80, 85, 90-100.
+- `storage_scale` (Number) Storage autoscale: how much the disk grows (%). 10 to 100, step 10.
+- `storage_threshold` (Number) Storage autoscale: disk usage (%) that triggers a scale up. 50 to 80, step 5. Set it with `storage_scale`, or leave both out.
+- `tracing_interval` (Number) Compute autoscale: minutes the usage is watched before scaling. One of 5, 10, 15.
 - `day_of_week_maintenance` (Number) Maintenance day of week (0-6)
 - `maintenance_email` (String) Email used for maintenance notification
 - `tag_ids` (String) List of tag IDs applied to the database
@@ -366,6 +530,11 @@ resource "fptcloud_database" "mysql_ha" {
 
 ### Read-Only
 
+- `actual_data_disk_size` (Number) Data disk size (GB) of each node on the portal, as of the last refresh.
+- `actual_flavor` (String) Flavor name of the nodes on the portal, as of the last refresh.
+- `actual_flavor_id` (String) Flavor id of the nodes on the portal, as of the last refresh.
+- `actual_node_cpu` (Number) CPU of each node on the portal, as of the last refresh.
+- `actual_node_ram` (Number) RAM (GB) of each node on the portal, as of the last refresh.
 - `id` (String) The Id of the database cluster.
 - `nodes` (List of Object) List of nodes (VMs) in the database cluster (see [below for nested schema](#nestedatt--nodes))
 
@@ -404,3 +573,5 @@ Import được bằng cluster id:
 # Import mot database cluster da co bang cluster id
 terraform import fptcloud_database.postgres owiiqtii
 ```
+
+Cluster đã bật autoscale trên portal: sau khi import, xem [hướng dẫn](../guides/database-autoscale-storage.md).
