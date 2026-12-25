@@ -21,6 +21,8 @@ import (
 	diag2 "github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
@@ -84,7 +86,10 @@ func getNetworkInfoByPlatform(ctx context.Context, client fptcloud_subnet.Subnet
 		// Final fallback to empty values
 		return "", networkName, nil
 	} else {
-		return getNetworkByIdOrName(ctx, client, vpcId, "", data.Spec.Provider.InfrastructureConfig.Networks.Id)
+		// OSP: a pool on an extra network of the cluster network list records
+		// it in providerConfig.networkID; otherwise it uses the cluster network.
+		networkId := ospPoolNetworkId(w.ProviderConfig.NetworkID, data.Spec.Provider.InfrastructureConfig.Networks.Id)
+		return getNetworkByIdOrName(ctx, client, vpcId, "", networkId)
 	}
 }
 
@@ -206,6 +211,17 @@ func TopFields() map[string]schema.Attribute {
 		Computed:    true,
 		ElementType: types.StringType,
 		Description: descriptions["tags"],
+	}
+
+	// additional_network_ids is a Set for the same reason as tags. When it is
+	// left out, the plan keeps the list the platform reports, so a list set on
+	// the portal is not removed.
+	topLevelAttributes["additional_network_ids"] = schema.SetAttribute{
+		Optional:      true,
+		Computed:      true,
+		ElementType:   types.StringType,
+		Description:   descriptions["additional_network_ids"],
+		PlanModifiers: []planmodifier.Set{setplanmodifier.UseStateForUnknown()},
 	}
 
 	// Special handling for is_running - not computed, with default value
@@ -521,9 +537,19 @@ func MapTerraformToJson(r *resourceManagedKubernetesEngine, ctx context.Context,
 			newItem.NetworkName = item.NetworkName.ValueString()
 			newItem.NetworkID = defaultNetworkID
 		} else if item.NetworkName.ValueString() == "" {
-			// If network_id is provided but network_name is empty, use cluster's network_name
+			// network_id is provided but network_name is empty: use the cluster's
+			// network_name when the pool is on the cluster network, otherwise the
+			// name of the pool's own network (OSP: a network of additional_network_ids).
 			newItem.NetworkName = defaultNetworkName
 			newItem.NetworkID = item.NetworkID.ValueString()
+			if newItem.NetworkID != defaultNetworkID {
+				_, networkName, err := getNetworkByIdOrName(ctx, r.subnetClient, vpcId, "", newItem.NetworkID)
+				if err != nil {
+					d := diag2.NewErrorDiagnostic("Error getting network by id", err.Error())
+					return &d
+				}
+				newItem.NetworkName = networkName
+			}
 		} else {
 			if item.NetworkName.ValueString() == "" {
 				_, networkName, err := getNetworkByIdOrName(ctx, r.subnetClient, vpcId, "", item.NetworkID.ValueString())
@@ -571,6 +597,7 @@ func MapTerraformToJson(r *resourceManagedKubernetesEngine, ctx context.Context,
 	if strings.ToLower(platform) == "osp" {
 		to.EdgeGatewayId = ""
 		to.EdgeGatewayName = ""
+		to.NetworkNonDefaultIds = setToSortedStrings(from.AdditionalNetworkIds)
 	} else {
 		// get edge gateway name
 		edgeGatewayId := to.EdgeGatewayId
@@ -769,6 +796,12 @@ func (r *resourceManagedKubernetesEngine) CheckForError(a []byte) *diag2.ErrorDi
 
 // diff
 func (r *resourceManagedKubernetesEngine) Diff(ctx context.Context, from *managedKubernetesEngine, to *managedKubernetesEngine) *diag2.ErrorDiagnostic {
+	// Check the pool networks first: the steps below change the cluster one by
+	// one, and a version upgrade cannot be undone.
+	if err := r.validateClusterNetworksUpdate(ctx, from, to); err != nil {
+		return err
+	}
+
 	// Handle Version changes
 	if from.K8SVersion != to.K8SVersion {
 		err := r.upgradeVersion(ctx, from, to)
@@ -835,9 +868,27 @@ func (r *resourceManagedKubernetesEngine) Diff(ctx context.Context, from *manage
 	// sets before calling it.
 	tagsChanged := !to.Tags.Equal(from.Tags)
 
+	// Cluster network list (OSP): networks are added before the pool update,
+	// because a new pool may use them, and removed after it. Computed before
+	// updateWorkerPools, which refreshes `from`.
+	networksAfter, networkErr := r.updateClusterNetworksBefore(ctx, from, to)
+	if networkErr != nil {
+		return networkErr
+	}
+
 	poolsChanged := r.DiffPool(ctx, from, to)
 	if poolsChanged {
 		if err := r.updateWorkerPools(ctx, from, to); err != nil {
+			return err
+		}
+	}
+
+	if networksAfter != nil {
+		// Let the nodes of a removed pool go before their network does.
+		if err := r.waitForReconcile(ctx, to, poolsChanged); err != nil {
+			return err
+		}
+		if err := r.editClusterNetworks(ctx, to.VpcId.ValueString(), "osp", to.Id.ValueString(), to.K8SVersion.ValueString(), to.NetworkID.ValueString(), networksAfter); err != nil {
 			return err
 		}
 	}
@@ -1051,8 +1102,24 @@ func (r *resourceManagedKubernetesEngine) InternalRead(ctx context.Context, id s
 		state.InternalSubnetLb = types.StringValue(data.Spec.Provider.InfrastructureConfig.Networks.Lbv2Subnet)
 	}
 
+	// additional_network_ids (OSP): the extra networks of the cluster network list
+	if strings.ToLower(platform) == "osp" {
+		state.AdditionalNetworkIds = stringsToSet(additionalNetworkIds(data.Spec.Provider.InfrastructureConfig.AdditionalNetworks))
+	} else {
+		state.AdditionalNetworkIds = stringsToSet(nil)
+	}
+
 	// network_id of Cluster
-	if len(data.Spec.Provider.Workers) > 0 {
+	if strings.ToLower(platform) == "osp" && data.Spec.Provider.InfrastructureConfig.Networks.Id != "" {
+		// The cluster network is the infrastructure network; a worker may sit
+		// on another network of the cluster network list.
+		clusterNetworkID, _, err := getNetworkByIdOrName(ctx, r.subnetClient, vpcId, "", data.Spec.Provider.InfrastructureConfig.Networks.Id)
+		if err == nil {
+			state.NetworkID = types.StringValue(clusterNetworkID)
+		} else {
+			tflog.Warn(ctx, fmt.Sprintf("DEBUG: Error getting cluster network info: %v", err))
+		}
+	} else if len(data.Spec.Provider.Workers) > 0 {
 		// Use the first worker to determine cluster network info
 		clusterNetworkID, _, err := getNetworkInfoByPlatform(ctx, r.subnetClient, vpcId, platform, data.Spec.Provider.Workers[0], &data)
 		if err == nil {
@@ -1551,6 +1618,14 @@ func (r *resourceManagedKubernetesEngine) upgradeVersion(ctx context.Context, fr
 		return &d
 	}
 	platform = strings.ToLower(platform)
+	if platform == "osp" {
+		// While another operation runs, the API holds the upgrade request back
+		// for longer than the gateway waits: the call fails with a 504, yet the
+		// upgrade starts later.
+		if d := r.waitForReconcile(ctx, from, false); d != nil {
+			return d
+		}
+	}
 	v1Path := commons.ApiPath.ManagedFKEUpgradeVersion(vpcId, platform, clusterId, targetVersion)
 	v2Path := commons.ApiPath.ManagedFKEUpgradeVersionV2(vpcId, platform, clusterId, targetVersion)
 	path, fallbackPath := v1Path, v2Path

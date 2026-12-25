@@ -1,3 +1,19 @@
+## [0.3.99] - 2026-12-24
+
+### Resource
+
+- Feat: `fptcloud_managed_kubernetes_engine_v1` on OSP: new `additional_network_ids`, the subnets registered in the cluster network list besides `network_id` (the portal's **Edit Network**), sent as `network_non_default_ids` on create and through `edit-multiple-network` on update. A worker pool can now have its own `network_id` from that list; before, the plan accepted it but create failed with "must match global one"
+- Fix: `fptcloud_managed_kubernetes_engine_v1` on OSP reads a worker pool's `network_id` from the pool (`providerConfig.networkID`) instead of reporting the cluster network for every pool. Before, a pool on another subnet made every apply fail with "Provider produced inconsistent result", and leaving `network_id` out sent the cluster network back on the next pool update, so new nodes of that pool were created on the cluster subnet
+- Fix: a pool without `network_id` takes the network of the pool with the same name, not of the pool at the same position
+- Feat: the `network_id` of an existing worker pool cannot be changed; the update fails with an explanation instead of splitting the pool across two subnets
+- Feat: on OSP a pool with `worker_base = true` must use the cluster `network_id`, and pool networks are checked before any other step of an update is sent
+- Fix: on OSP, `additional_network_ids` and worker pool changes are applied one after the other, waiting for the cluster to be reconciled in between (up to 30 minutes each time). Sent together, the nodes of a pool on a newly added subnet could stay without an InternalIP
+- Fix: on OSP, a `k8s_version` upgrade waits for the operation running on the cluster to finish (up to 30 minutes). Sent right after another change, the apply failed with "504 Gateway Time-out" although the upgrade started later
+
+### Data source
+
+- Fix: `fptcloud_managed_kubernetes_engine_v1` on OSP reports a worker pool's own network
+
 ## [0.3.98] - 2026-12-24
 
 ### Resource

@@ -30,6 +30,7 @@ var descriptions = map[string]string{
 	// New/optional fields
 	"pool_tags":                "Set of tag IDs set on this worker pool alone, on top of the ones inherited from the cluster (optional)",
 	"tags":                     "Set of tag IDs applied to the cluster; they propagate to every worker pool (optional)",
+	"additional_network_ids":   "OSP only: network_id of extra subnets registered in the cluster network list, so that worker pools can be placed on them with their own network_id (optional). Must not contain the cluster network_id. When omitted, the list is read from the platform and left as it is",
 	"kv":                       "Label for the pool (optional)",
 	"vgpu_id":                  "Virtual GPU ID (optional)",
 	"max_client":               "Maximum number of clients (optional)",
