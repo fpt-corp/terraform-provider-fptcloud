@@ -195,6 +195,7 @@ var ApiPath = struct {
 	ManagedGpuClusterGpuSoftwareActivateV2     func(vpcId string, clusterName string) string
 	ManagedGpuClusterMigProfiles               func(vpcId string, gpuType string, migMode string) string
 	ManagedGpuClusterOperatorVersions          func(vpcId string) string
+	ManagedKubernetesGpuSoftware               func(vpcId string, clusterName string, isV2 bool) string
 
 	// GPU
 	GetGPUInfo func(vpcId string) string
@@ -1087,6 +1088,16 @@ var ApiPath = struct {
 		return fmt.Sprintf(
 			"/v2/xplat/fke-gpu/common/vpc/%s/mig-profiles?gpu_type=%s&mig_mode=%s",
 			vpcId, url.QueryEscape(gpuType), url.QueryEscape(migMode),
+		)
+	},
+	ManagedKubernetesGpuSoftware: func(vpcId string, clusterName string, isV2 bool) string {
+		version := "v1"
+		if isV2 {
+			version = "v2"
+		}
+		return fmt.Sprintf(
+			"/%s/xplat/fke-gpu/common/m-fke/vpc/%s/gpu-clusters/%s",
+			version, vpcId, clusterName,
 		)
 	},
 	ManagedGpuClusterOperatorVersions: func(vpcId string) string {

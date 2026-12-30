@@ -186,6 +186,7 @@ func (x *xplatProvider) Resources(ctx context.Context) []func() resource.Resourc
 		fptcloud_dfke.NewResourceDedicatedKubernetesEngineState,
 		fptcloud_mfke.NewResourceManagedKubernetesEngine,
 		fptcloud_mgpu_cluster.NewResourceManagedGpuCluster,
+		fptcloud_mgpu_cluster.NewResourceManagedKubernetesGpuSoftware,
 		fptcloud_database.NewResourceDatabase,
 		fptcloud_database.NewResourceDatabaseStatus,
 		fptcloud_database.NewResourceDatabaseBackup,
