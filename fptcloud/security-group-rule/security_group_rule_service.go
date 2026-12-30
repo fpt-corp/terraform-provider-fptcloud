@@ -2,8 +2,13 @@ package fptcloud_security_group_rule
 
 import (
 	"encoding/json"
+	"errors"
 	common "terraform-provider-fptcloud/commons"
 )
+
+const securityGroupRuleNotFoundCode = "1502008"
+
+var errSecurityGroupRuleNotFound = errors.New("security group rule not found")
 
 type SecurityGroupRule struct {
 	ID              string   `json:"id"`
@@ -50,11 +55,14 @@ func NewSecurityGroupRuleService(client *common.Client) SecurityGroupRuleService
 	return &SecurityGroupRuleServiceImpl{client: client}
 }
 
-// Find search security group rule by id
+// Find search security group rule by id, a rule that is gone gives errSecurityGroupRuleNotFound
 func (s *SecurityGroupRuleServiceImpl) Find(vpcId string, ruleId string) (*SecurityGroupRule, error) {
 	var apiPath = common.ApiPath.SecurityGroupRule(vpcId, ruleId)
 	resp, err := s.client.SendGetRequest(apiPath)
 	if err != nil {
+		if common.IsApiErrorCode(err, securityGroupRuleNotFoundCode) {
+			return nil, errSecurityGroupRuleNotFound
+		}
 		return nil, common.DecodeError(err)
 	}
 
@@ -88,11 +96,11 @@ func (s *SecurityGroupRuleServiceImpl) Create(vpcId string, createdModel CreateS
 	return createdResponse.SecurityGroupRuleId, nil
 }
 
-// Delete deleted a security group rule
+// Delete deleted a security group rule, a rule that is already gone counts as deleted
 func (s *SecurityGroupRuleServiceImpl) Delete(vpcId string, ruleId string) (*common.SimpleResponse, error) {
 	var apiPath = common.ApiPath.SecurityGroupRule(vpcId, ruleId)
 	_, err := s.client.SendDeleteRequest(apiPath)
-	if err != nil {
+	if err != nil && !common.IsApiErrorCode(err, securityGroupRuleNotFoundCode) {
 		return nil, common.DecodeError(err)
 	}
 

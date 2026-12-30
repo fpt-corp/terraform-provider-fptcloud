@@ -2,6 +2,7 @@ package fptcloud_security_group_rule
 
 import (
 	"context"
+	"errors"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -195,6 +196,11 @@ func resourceSecurityGroupRuleRead(_ context.Context, d *schema.ResourceData, m 
 	}
 
 	foundSecurityGroupRule, err := securityGroupRuleService.Find(vpcId.(string), securityGroupRuleId.(string))
+	if errors.Is(err, errSecurityGroupRuleNotFound) && !d.IsNewResource() {
+		log.Printf("[WARN] Security group rule %s no longer exists, removing it from the state", d.Id())
+		d.SetId("")
+		return nil
+	}
 	if err != nil {
 		return diag.Errorf("[ERR] Failed to retrieve security group rule: %s", err)
 	}

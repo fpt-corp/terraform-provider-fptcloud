@@ -1,3 +1,10 @@
+## [Unreleased]
+
+### Resource
+
+- Fix: `fptcloud_security_group_rule` no longer fails `plan`/`apply` with "Security group rule not found" when the rule was removed outside Terraform. The rule is dropped from the state, so the next apply creates it again if it is still in the configuration
+- Fix: destroying a `fptcloud_security_group_rule` that no longer exists succeeds instead of failing
+
 ## [0.3.99] - 2026-12-24
 
 ### Resource
